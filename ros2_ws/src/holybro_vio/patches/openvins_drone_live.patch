@@ -1,0 +1,70 @@
+diff --git a/ov_msckf/src/ros/ROS2Visualizer.cpp b/ov_msckf/src/ros/ROS2Visualizer.cpp
+index e91cd74..38a6fdb 100644
+--- a/ov_msckf/src/ros/ROS2Visualizer.cpp
++++ b/ov_msckf/src/ros/ROS2Visualizer.cpp
+@@ -170,9 +170,16 @@ void ROS2Visualizer::setup_subscribers(std::shared_ptr<ov_core::YamlParser> pars
+   _node->declare_parameter<std::string>("topic_imu", "/imu0");
+   _node->get_parameter("topic_imu", topic_imu);
+   parser->parse_external("relative_config_imu", "imu0", "rostopic", topic_imu);
+-  sub_imu = _node->create_subscription<sensor_msgs::msg::Imu>(topic_imu, rclcpp::SensorDataQoS(),
++  // holybro_vio: a history of 1000 IMU messages (as ROS 1's subscriber queue), not SensorDataQoS's 5. The update runs
++  // inside the IMU callback and the node's callbacks share one mutually exclusive group, so every IMU message that
++  // arrives during an update waits in this history; with 5, an update longer than 25 ms (200 Hz) loses IMU messages.
++  sub_imu = _node->create_subscription<sensor_msgs::msg::Imu>(topic_imu, rclcpp::SensorDataQoS().keep_last(1000),
+                                                               std::bind(&ROS2Visualizer::callback_inertial, this, std::placeholders::_1));
+   PRINT_INFO("subscribing to IMU: %s\n", topic_imu.c_str());
++  int64_t max_queue = 0;
++  _node->get_parameter_or<int64_t>("max_camera_queue", max_queue, 0);
++  max_camera_queue = (int)std::max<int64_t>(0, max_queue);
++  PRINT_INFO("camera measurements waiting at most: %d (max_camera_queue, 0: no limit)\n", max_camera_queue);
+ 
+   // Logic for sync stereo subscriber
+   // https://answers.ros.org/question/96346/subscribe-to-two-image_raws-with-one-function/?answer=96491#post-id-96491
+@@ -532,6 +539,7 @@ void ROS2Visualizer::callback_monocular(const sensor_msgs::msg::Image::SharedPtr
+   std::lock_guard<std::mutex> lck(camera_queue_mtx);
+   camera_queue.push_back(message);
+   std::sort(camera_queue.begin(), camera_queue.end());
++  limit_camera_queue();
+ }
+ 
+ void ROS2Visualizer::callback_stereo(const sensor_msgs::msg::Image::ConstSharedPtr msg0, const sensor_msgs::msg::Image::ConstSharedPtr msg1,
+@@ -586,6 +594,22 @@ void ROS2Visualizer::callback_stereo(const sensor_msgs::msg::Image::ConstSharedP
+   std::lock_guard<std::mutex> lck(camera_queue_mtx);
+   camera_queue.push_back(message);
+   std::sort(camera_queue.begin(), camera_queue.end());
++  limit_camera_queue();
++}
++
++void ROS2Visualizer::limit_camera_queue() {
++  // holybro_vio: called with camera_queue_mtx held, after a camera measurement was queued
++  if (max_camera_queue <= 0)
++    return;
++  while (camera_queue.size() > (size_t)max_camera_queue) {
++    camera_queue.pop_front();
++    camera_queue_dropped++;
++    if (camera_queue_dropped == 1 || camera_queue_dropped % 10 == 0) {
++      PRINT_WARNING(YELLOW "[holybro_vio]: the update is slower than the camera: %zu image(s) dropped so far "
++                           "(max_camera_queue %d)\n" RESET,
++                    camera_queue_dropped, max_camera_queue);
++    }
++  }
+ }
+ 
+ void ROS2Visualizer::publish_state() {
+diff --git a/ov_msckf/src/ros/ROS2Visualizer.h b/ov_msckf/src/ros/ROS2Visualizer.h
+index a737f80..838957c 100644
+--- a/ov_msckf/src/ros/ROS2Visualizer.h
++++ b/ov_msckf/src/ros/ROS2Visualizer.h
+@@ -188,6 +188,12 @@ protected:
+   std::deque<ov_core::CameraData> camera_queue;
+   std::mutex camera_queue_mtx;
+ 
++  /// holybro_vio: at most this many camera measurements wait in camera_queue (node parameter max_camera_queue, 0: no
++  /// limit); when the update is slower than the camera, the oldest are dropped, so the estimate stays current
++  int max_camera_queue = 0;
++  size_t camera_queue_dropped = 0;
++  void limit_camera_queue();
++
+   // Last camera message timestamps we have received (mapped by cam id)
+   std::map<int, double> camera_last_timestamp;
+ 

@@ -1,0 +1,8 @@
+# built by colcon (setup_workspace.py build)
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+# runs and bags (config/holybro_vio.yaml files.data_dir on the companion)
+data/
+__pycache__/
+*.pyc

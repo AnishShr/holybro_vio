@@ -1,0 +1,77 @@
+# holybro_vio: OpenVINS live on the Holybro PX4 Vision's companion (UP Core: Atom x5-Z8350, 4 cores, 4 GB, no GPU;
+# ROS 2 Humble) with its front RealSense D435i. Read by launch/realsense.launch.py, openvins.launch.py and
+# holybro_vio.launch.py (config:=, a file name in this folder or a path). Every key is required; the launch files have
+# no settings of their own. OpenVINS's own settings are in config/openvins/ (openvins.template below).
+# Installed with --symlink-install: edits here need no rebuild.
+
+# Set for every process these launch files start
+dds:
+  domain_id: 10            # the drone's domain (PX4's uXRCE-DDS agent and px4_controller use 10)
+  localhost_only: true     # true: nothing of this goes over the Wi-Fi (the pixhawk4 relay carries ~4-5 Mbit/s and
+                           # QGC's telemetry). false: the laptop can see the topics; subscribe to poses only there
+                           # (/ov_msckf/poseimu), never images
+
+# realsense.launch.py: realsense2_camera_node, with these parameters (as d435i_bringup's infra_imu.yaml and the
+# companion's realsense_wifi.yaml, which ran on this companion)
+camera:
+  namespace: /             # with name camera: /camera/infra1/image_rect_raw, /camera/infra2/..., /camera/imu
+  name: camera
+  parameters:
+    camera_name: camera    # frame ids: camera_link, camera_infra1_optical_frame, camera_imu_optical_frame, ...
+
+    # Both infrared cameras, no colour, no depth. 640x360 (same field of view as 848x480, 57 % of the pixels) at
+    # 15 Hz: what the Atom can probably track in stereo; see the README (CPU) for the other choices
+    enable_color: false
+    enable_depth: false
+    enable_infra1: true
+    enable_infra2: true
+    depth_module.infra_profile: 640x360x15
+
+    # Fixed exposure. 6000 us is what the Kalibr bag was recorded with, so its time offset (timeshift_cam_imu in
+    # config/openvins/estimator_config.yaml) holds; a different exposure shifts it by about -(change)/2
+    depth_module.enable_auto_exposure: false
+    depth_module.exposure: 6000        # us; shorter = less motion blur
+    depth_module.gain: 16              # 16..248; raise it if the images are too dark where you fly
+    depth_module.emitter_enabled: 0    # projector off: its dots move with the camera and would be tracked
+
+    # IMU: one topic, accel interpolated to the gyro stamps (~200 Hz), as in all the VIO bags so far
+    enable_gyro: true
+    enable_accel: true
+    gyro_fps: 200
+    accel_fps: 100
+    unite_imu_method: 2
+
+    # Image QoS reliable + volatile (the driver's default hands a new subscriber a stale frame)
+    infra1_qos: DEFAULT
+    infra2_qos: DEFAULT
+
+    # Nothing extra
+    enable_sync: false
+    align_depth.enable: false
+    pointcloud.enable: false
+    publish_tf: true                   # the camera's static frames (/tf_static): OpenVINS's extrinsics come from them
+    tf_publish_rate: 0.0
+
+# openvins.launch.py: openvins_start.py writes OpenVINS's config from the camera, then becomes run_subscribe_msckf
+openvins:
+  camera: stereo           # stereo (infra1 + infra2 + IMU) | infra1 (left infrared + IMU: less CPU, monocular)
+  template: openvins       # OpenVINS's settings: this folder of config/ (or a path)
+  max_camera_queue: 2      # (patches/openvins_drone_live.patch) images waiting for the filter at most; when it is
+                           # slower than the camera the oldest are dropped, so the estimate stays current. 0: no limit
+                           # (stock OpenVINS: the delay then grows for as long as it is too slow)
+  publish_tf: false        # OpenVINS's own tf (global -> imu at the IMU rate, imu -> cam0, cam1); nothing on board
+                           # uses it, and it costs CPU
+
+# vio_status.py: one line per period on the launch's screen (rate, delay, position, uncertainty)
+status:
+  period: 1.0              # [s]
+
+# Where runs go. Without save/record only OpenVINS's config is written, to <tmp_dir>/<run>
+files:
+  data_dir: ~/holybro_vio/data   # save:=true / record:=true: <data_dir>/<run> (the repository's data/, not in git)
+  tmp_dir: /tmp/holybro_vio
+
+# record:=true: a ros2 bag of the input (both images, camera_info, IMU, /tf_static) and OpenVINS's pose, to replay
+# and compare estimators on the laptop. Costs CPU and ~7 MB/s of eMMC at 640x360x15 stereo
+record:
+  storage: sqlite3         # sqlite3 (Humble's default) | mcap (needs ros-humble-rosbag2-storage-mcap)

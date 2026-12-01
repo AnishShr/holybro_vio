@@ -1,0 +1,70 @@
+# setup_workspace.py: what it checks, patches, copies and builds. Every key is required; paths are relative to this
+# file. The companion has no internet as a rule, so the sources are prepared on the laptop and copied over:
+#   laptop:     ./setup_workspace.py --config setup.yaml [--dry-run] sources sync
+#   companion:  ./setup_workspace.py --config setup.yaml [--dry-run] check build
+
+workspace: ros2_ws                   # the colcon workspace (its src/ holds holybro_vio and the sources below)
+ros: /opt/ros/humble                 # the ROS 2 the workspace extends (setup.bash there)
+
+# Ubuntu 22.04 + ROS 2 Humble packages the build and the launch files need (check lists the missing ones; it runs no
+# sudo). The companion needs internet to install them: ~/companion_internet/companion_internet.sh up on the laptop.
+apt:
+  - python3-colcon-common-extensions
+  - python3-yaml
+  - python3-numpy
+  - python3-opencv                   # cv2: openvins_start.py reads the written config back as OpenVINS does
+  - libceres-dev                     # OpenVINS's initialiser (ov_init)
+  - libeigen3-dev
+  - libopencv-dev
+  - libboost-system-dev
+  - libboost-filesystem-dev
+  - libboost-thread-dev
+  - libboost-date-time-dev
+  - ros-humble-cv-bridge
+  - ros-humble-image-transport
+  - ros-humble-message-filters
+  - ros-humble-tf2-ros
+  - ros-humble-tf2-geometry-msgs
+  - ros-humble-realsense2-camera     # the D435i driver (realsense.launch.py)
+  - ros-humble-rosbag2               # record:=true
+  - tmux                             # the build takes an hour or more on the Atom: run it in tmux
+
+# Python modules the scripts and launch files import (check imports them with ROS sourced)
+python_modules: [numpy, yaml, cv2, rclpy, launch, launch_ros, ament_index_python]
+
+# The RealSense udev rules: without them the IMU fails with "Permission denied" (seen on the companion 2026-11-09;
+# apt's ros-humble-librealsense2 doesn't install them). check warns if none of these exists
+udev_rules:
+  - /etc/udev/rules.d/60-librealsense2-udev-rules.rules
+  - /lib/udev/rules.d/60-librealsense2-udev-rules.rules
+  - /etc/udev/rules.d/99-realsense-libusb.rules
+
+# Upstream sources: git submodules of this repository (.gitmodules), pinned at the tested commits. sources initialises
+# each and applies the patches, in this order. A submodule it has patched carries .holybro_vio_patched
+# (what it applied).
+sources:
+  - path: ros2_ws/src/open_vins       # rpng/open_vins v2.7 (93adc24): ov_core, ov_init, ov_msckf
+    patches:
+      - ros2_ws/src/holybro_vio/patches/openvins_drone_live.patch   # IMU queue 1000, max_camera_queue
+
+# sync: the repository from the laptop to the companion with rsync over ssh. The companion gets no .git (it builds
+# what the laptop prepared), and none of OpenVINS's data, evaluation or docs (~400 MB, not built). Excluded paths are
+# also left alone on the companion (its build/, install/, log/ and data/ survive a sync).
+companion:
+  ssh: robot@192.168.4.2             # the companion on the pixhawk4 Wi-Fi
+  path: holybro_vio                  # the repository there, relative to its home (holybro_vio.yaml files.data_dir)
+  exclude:
+    - .git
+    - ros2_ws/build/
+    - ros2_ws/install/
+    - ros2_ws/log/
+    - /data/                         # the repository's data/ only
+    - __pycache__/
+    - ros2_ws/src/open_vins/ov_data/
+    - ros2_ws/src/open_vins/ov_eval/
+    - ros2_ws/src/open_vins/docs/
+
+colcon:
+  packages_up_to: [holybro_vio]        # and what they depend on in the workspace (ov_msckf, ov_init, ov_core)
+  jobs: 2                            # compile jobs (MAKEFLAGS -j); 1 if the 4 GB run out ("Killed signal ... cc1plus")
+  cmake_args: [-DCMAKE_BUILD_TYPE=Release, -DENABLE_ARUCO_TAGS=OFF]

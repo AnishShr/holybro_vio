@@ -1,0 +1,4 @@
+[submodule "ros2_ws/src/open_vins"]
+	path = ros2_ws/src/open_vins
+	url = https://github.com/rpng/open_vins.git
+	ignore = dirty
