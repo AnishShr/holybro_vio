@@ -1,10 +1,10 @@
-"""Everything on the drone in one launch: the D435i (realsense.launch.py) and OpenVINS with its status line
-(openvins.launch.py), both from one YAML (config/holybro_vio.yaml). On the companion, with the drone on the ground,
-still, motors off:
+"""Everything on the drone in one launch: the D435i (realsense.launch.py) and OpenVINS with the camera pose, its status
+line and the bag (openvins.launch.py), both from one YAML (config/holybro_vio.yaml). On the companion, with the drone
+on the ground, still, motors off:
 
-  ros2 launch holybro_vio holybro_vio.launch.py
-  ros2 launch holybro_vio holybro_vio.launch.py save:=true            # keep the run in ~/holybro_vio/data/<run>
-  ros2 launch holybro_vio holybro_vio.launch.py record:=true          # + a bag of the input (saves too)
+  ros2 launch holybro_vio holybro_vio.launch.py                       # bag of the VIO poses: ~/holybro_vio/data/<run>
+  ros2 launch holybro_vio holybro_vio.launch.py record:=all           # the bag also holds the input (images, IMU)
+  ros2 launch holybro_vio holybro_vio.launch.py record:=none          # no bag, nothing kept
   ros2 launch holybro_vio holybro_vio.launch.py run:=hover_1 config:=other.yaml
 
 The arguments are openvins.launch.py's (ros2 launch holybro_vio holybro_vio.launch.py -s lists them). If OpenVINS ends,
@@ -22,8 +22,7 @@ HERE = os.path.join(get_package_share_directory("holybro_vio"), "launch")
 ARGS = [
     ("config", "holybro_vio.yaml", "the settings: a file name in holybro_vio's config folder, or a path"),
     ("run", "", "the run's name (its folder); empty: the start time"),
-    ("save", "false", "true: keep the run in <files.data_dir>/<run>"),
-    ("record", "false", "true: also a ros2 bag of the input and the estimate (implies save)"),
+    ("record", "poses", "poses: a bag of the VIO poses in <files.data_dir>/<run>/bag | all: also the input | none"),
 ]
 
 

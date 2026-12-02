@@ -1,0 +1,96 @@
+# rviz2 view of a run's VIO poses, live or from its bag (README: "Replay and view a run"):
+#   rviz2 -d ~/holybro_vio/ros2_ws/src/holybro_vio/config/view.rviz
+# Fixed frame "global" (OpenVINS's world: z up, origin where it initialised). "Camera trail" keeps every camera pose
+# 5 cm or 0.1 rad apart as small axes (blue = where the camera looks); "Camera" is the current pose of the left
+# infrared camera's frame on /tf; "TF" the whole tree (global -> camera_link -> the driver's static frames).
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 1
+      Plane Cell Count: 40
+      Reference Frame: <Fixed Frame>
+      Color: 160; 160; 164
+      Alpha: 0.5
+      Value: true
+    - Class: rviz_default_plugins/Axes
+      Name: Origin
+      Enabled: true
+      Reference Frame: global
+      Length: 0.5
+      Radius: 0.02
+      Value: true
+    - Class: rviz_default_plugins/Odometry
+      Name: Camera trail
+      Enabled: true
+      Keep: 0
+      Position Tolerance: 0.05
+      Angle Tolerance: 0.1
+      Shape:
+        Value: Axes
+        Axes Length: 0.1
+        Axes Radius: 0.01
+      Covariance:
+        Value: false
+      Topic:
+        Value: /holybro_vio/camera_pose
+        Depth: 100
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Value: true
+    - Class: rviz_default_plugins/Axes
+      Name: Camera
+      Enabled: true
+      Reference Frame: camera_infra1_optical_frame
+      Length: 0.3
+      Radius: 0.02
+      Value: true
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: false
+      Frame Timeout: 15
+      Frames:
+        All Enabled: true
+      Marker Scale: 0.3
+      Show Arrows: true
+      Show Axes: true
+      Show Names: true
+      Tree:
+        {}
+      Update Interval: 0
+      Value: false
+  Enabled: true
+  Global Options:
+    Background Color: 48; 48; 48
+    Fixed Frame: global
+    Frame Rate: 30
+  Name: root
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/Measure
+  Value: true
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 8
+      Focal Point:
+        X: 0
+        Y: 0
+        Z: 0
+      Pitch: 0.8
+      Yaw: 3.9
+      Target Frame: <Fixed Frame>
+      Value: Orbit (rviz)
+    Saved: ~
+Window Geometry:
+  Width: 1400
+  Height: 900

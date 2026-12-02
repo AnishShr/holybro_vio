@@ -1,8 +1,8 @@
 # CLAUDE.md
 
 OpenVINS v2.7 live on board the Holybro PX4 Vision Autonomy Development Kit: its companion computer runs the front
-RealSense D435i's driver, OpenVINS (KLT + MSCKF, CPU only), a status line and optional bags. User-facing docs:
-`README.md`.
+RealSense D435i's driver, OpenVINS (KLT + MSCKF, CPU only), the VIO camera pose with a status line, and a bag of the
+poses (of the input too with `record:=all`). User-facing docs: `README.md`.
 
 ## Platform
 
@@ -33,9 +33,11 @@ RealSense D435i's driver, OpenVINS (KLT + MSCKF, CPU only), a status line and op
 - Calibration is static: factory `camera_info` + `/tf_static`, read at each start; td fixed (Kalibr, at the camera's
   exposure); no online extrinsics/td/intrinsics.
 - DDS: every process the launches start gets `dds.domain_id` / `dds.localhost_only` from the YAML (10, localhost).
-- No files by default: OpenVINS's config goes to `/tmp/holybro_vio/<run>`; `save:=true` / `record:=true` write
-  `~/holybro_vio/data/<run>`.
-- The CPU is the constraint: keep per-image work in Python out of the loop (vio_status.py reads poses only), and
+- Outputs go to bags, never text files (no TUM/timing .txt): a live run records the VIO poses to
+  `~/holybro_vio/data/<run>/bag` by default (`record:=poses`), `record:=all` adds the input, `record:=none` keeps
+  nothing (OpenVINS's config then goes to `/tmp/holybro_vio/<run>`). Replays are viewed in rviz (`config/view.rviz`)
+  or a plotter reading the bag.
+- The CPU is the constraint: keep per-image work in Python out of the loop (vio_pose.py handles poses only), and
   measure on the companion before raising rates or feature counts.
 - Changing behaviour means updating `README.md` in the same change.
 

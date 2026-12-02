@@ -3,7 +3,7 @@
 and OpenVINS starts only once its config exists. ROS 2 Humble port of the OpenVINS part of the Jackal's vio_start.py
 (vins_visual_inertial_odometry, stereo_vio). Started by launch/openvins.launch.py.
 
-  openvins_start.py --template DIR --run-dir DIR --camera stereo|infra1 --camera-prefix /camera --save true|false
+  openvins_start.py --template DIR --run-dir DIR --camera stereo|infra1 --camera-prefix /camera
                     [--dry-run] [--ros-args ...]
 
 --template       OpenVINS's settings folder (config/openvins: estimator_config.yaml + kalibr_imu_chain.yaml, no
@@ -11,7 +11,6 @@ and OpenVINS starts only once its config exists. ROS 2 Humble port of the OpenVI
 --run-dir        the run's folder; the config goes to <run-dir>/openvins/ (replaced at each start)
 --camera         stereo: infra1 + infra2 + IMU | infra1: left infrared + IMU
 --camera-prefix  the driver's topics: <prefix>/infra1/image_rect_raw, <prefix>/infra1/camera_info, <prefix>/imu
---save           true: OpenVINS also writes its per-image timing to <run-dir>/openvins_timing.txt
 --dry-run        write the config and print OpenVINS's command, don't start it
 --ros-args ...   from the launch (node name, namespace, parameters file): passed on to run_subscribe_msckf, with
                  config_path set to <run-dir>/openvins/estimator_config.yaml
@@ -257,8 +256,7 @@ def write_openvins(a, streams, cameras, extrinsics, image_topics, imu_topic):
 
     stereo = len(streams) == 2
     values = [("max_cameras", 2 if stereo else 1), ("use_stereo", "true" if stereo else "false"),
-              ("record_timing_information", "true" if a.save else "false"),
-              ("record_timing_filepath", '"%s"' % os.path.join(a.run_dir, "openvins_timing.txt"))]
+              ("record_timing_information", "false")]  # no text outputs: the run's poses go to its bag
     for k, v in values:
         text = set_line(text, k, v, config_in)
     text = re.sub(r"\A(%YAML:1.0[^\n]*\n)", lambda m: m.group(1) + "\n# Written by openvins_start.py from %s, "
@@ -309,10 +307,8 @@ def main():
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--camera", required=True, choices=sorted(CAMERAS))
     ap.add_argument("--camera-prefix", required=True)
-    ap.add_argument("--save", required=True, choices=["true", "false"])
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(own)
-    a.save = a.save == "true"
     if not re.fullmatch(r"(/[A-Za-z_][A-Za-z0-9_]*)+", a.camera_prefix):
         fail("--camera-prefix %s: a topic namespace like /camera", a.camera_prefix)
     a.run_dir = os.path.abspath(os.path.expanduser(a.run_dir))

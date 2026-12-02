@@ -5,8 +5,8 @@
   <version>0.1.0</version>
   <description>
     OpenVINS live on the Holybro PX4 Vision's companion computer (UP Core, ROS 2 Humble, CPU only) with its front
-    RealSense D435i: the camera driver, OpenVINS (config written from the camera's calibration at each start), a
-    status line and an optional bag of the input.
+    RealSense D435i: the camera driver, OpenVINS (config written from the camera's calibration at each start), the
+    VIO camera pose with a status line, and a bag of the poses (optionally of the input too).
   </description>
   <maintainer email="todo@todo.todo">holybro_vio</maintainer>
   <license>GPL-3.0-only</license>
@@ -19,6 +19,7 @@
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
   <exec_depend>tf2_msgs</exec_depend>
   <exec_depend>realsense2_camera</exec_depend>
   <exec_depend>ov_msckf</exec_depend>

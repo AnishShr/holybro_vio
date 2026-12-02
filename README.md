@@ -26,20 +26,26 @@ It is ported to ROS 2 and adjusted for a drone and a slow CPU.
 |---|---|
 | `holybro_vio.launch.py` | the two below, from one YAML |
 | `realsense.launch.py` | `realsense2_camera_node`: infra1 + infra2, fixed exposure 6000 us, projector off; IMU united at ~200 Hz |
-| `openvins.launch.py` | `openvins_start.py` → `run_subscribe_msckf`; `vio_status.py`; optionally `ros2 bag record` |
+| `openvins.launch.py` | `openvins_start.py` → `run_subscribe_msckf`; `vio_pose.py`; `ros2 bag record` |
 
 - `openvins_start.py` waits for the camera (camera_info, images, IMU, `/tf_static`). It writes
   `<run_dir>/openvins/` from `config/openvins/` and the camera's calibration, then becomes OpenVINS's node
   (`/ov_msckf/...`).
-- `vio_status.py` prints one line per second.
-- The bag (`record:=true`) holds the input and the estimate.
+- `vio_pose.py` turns OpenVINS's IMU pose into the **VIO camera pose** (`/holybro_vio/camera_pose`). It hangs the
+  camera driver's static TF tree under OpenVINS's world frame `global` (`/tf` `global` → `camera_link`: one tree),
+  and prints one status line per second.
+- The bag records the VIO poses by default (`record:=poses`). `record:=all` adds the input (images, IMU) for replays
+  through estimators, and `record:=none` records nothing.
+- No text files are written: what a run produces is in its bag, to replay and view in rviz (`config/view.rviz`) or a
+  plotter of your own.
 
 ## Layout
 
 - `ros2_ws/src/holybro_vio/`: this repository's ROS 2 package:
   - `launch/`
-  - `config/holybro_vio.yaml`: DDS, camera, which cameras OpenVINS uses, files
+  - `config/holybro_vio.yaml`: DDS, camera, which cameras OpenVINS uses, the camera pose, files, the bag
   - `config/openvins/`: OpenVINS's own tuning
+  - `config/view.rviz`: rviz view of the VIO poses (a replayed bag, or live)
   - `scripts/`
   - `patches/`
 - `ros2_ws/src/open_vins`: git submodule, rpng/open_vins v2.7 (93adc24), with `patches/openvins_drone_live.patch`
@@ -51,44 +57,287 @@ It is ported to ROS 2 and adjusted for a drone and a slow CPU.
 ## Installation
 
 The companion has no internet as a rule, so the sources are prepared on the laptop and copied over. Only OpenVINS's
-three packages go across (~2 MB rather than ~400 MB).
+three packages go across (~2 MB rather than ~400 MB). Steps 1-3 are done once, and step 1's `sync` again after every
+change.
 
-**1. On the laptop: clone, prepare the sources, copy them to the companion**
+### Before you start
+
+- **Wi-Fi:** the laptop is on the `pixhawk4` Wi-Fi with its static address `192.168.4.200`. NetworkManager sometimes
+  falls back to `eduroam`, so check the network first:
+  ```bash
+  nmcli -t -f active,ssid dev wifi | grep '^yes'      # must print yes:pixhawk4
+  ping -c 3 192.168.4.2                               # the companion answers
+  ```
+- **ssh:** `ssh robot@192.168.4.2` logs in. Every `ssh`, `scp` and `rsync` to the companion asks for the `robot`
+  password. If ping answers but ssh is refused, look for an address clash: `ip -br addr` on the laptop must not show
+  `192.168.4.2`.
+- **tmux on the companion:** the build and every run go inside tmux. A Wi-Fi drop then only ends the ssh session,
+  not the build or the run. `check` (step 2) lists tmux if it is missing.
+
+  | to | do |
+  |---|---|
+  | start a session | `tmux new -s <name>` |
+  | leave it running (detach) | Ctrl-b, then d |
+  | come back to it | `tmux attach -t <name>` (`tmux ls` lists the sessions) |
+  | open a second window | Ctrl-b, then c |
+  | switch windows | Ctrl-b, then n |
+  | scroll back | Ctrl-b, then [ ; arrow keys or PgUp; q to stop |
+
+### Step 1. Laptop: prepare the sources and copy them to the companion
 
 ```bash
-git clone --recursive git@github.com:AnishShr/holybro_vio.git ~/holybro_vio
+git clone --recursive git@github.com:AnishShr/holybro_vio.git ~/holybro_vio    # only if it isn't cloned yet
 cd ~/holybro_vio
 ./setup_workspace.py --config setup.yaml sources sync
 ```
 
-- `sources` initialises the OpenVINS submodule and applies the patch.
-- `sync` rsyncs the repository to `robot@192.168.4.2:holybro_vio/` (`companion` in `setup.yaml`). It excludes `.git`
-  and OpenVINS's data, evaluation and docs. It leaves the companion's `build/`, `install/`, `log/` and `data/` alone.
-- Run `sync` again after every change here.
+- **`sources`** initialises the OpenVINS submodule at v2.7 and applies `openvins_drone_live.patch`. Expect
+  `ros2_ws/src/open_vins: 1 patch(es) applied` the first time, and `patched already` after that.
+- **`sync`** rsyncs the repository to `robot@192.168.4.2:holybro_vio/` (`companion` in `setup.yaml`) and ends with
+  rsync's statistics.
+  - It leaves out `.git` and OpenVINS's data, evaluation and docs.
+  - On the companion it leaves `build/`, `install/`, `log/` and `data/` alone.
+- `--dry-run` before the steps prints the commands without running them.
+- Edit files on the laptop only, then `sync` again. A `sync` overwrites changes made on the companion.
+- If `sync` says `bash: rsync: command not found`, rsync is missing on the companion. Install it as in step 2
+  (`sudo apt install rsync`, with the internet shared), then `sync` again.
 
-**2. On the companion: packages**
+### Step 2. Companion: system packages and the RealSense udev rules
 
 ```bash
+ssh robot@192.168.4.2
 cd ~/holybro_vio
 ./setup_workspace.py --config setup.yaml check
 ```
 
-`check` prints the `sudo apt install ...` line for whatever is missing. Installing needs internet: run
-`~/companion_internet/companion_internet.sh up` on the laptop first, and `down` afterwards. `check` also warns if the
-RealSense udev rules are missing; without them the IMU fails with "Permission denied".
+`check` reports four things:
+- the apt packages that are missing, as one `sudo apt install ...` line;
+- the Python modules it can't import;
+- whether the RealSense udev rules are there;
+- the memory, swap and core count.
 
-**3. On the companion: build**
+Nothing is installed by `check` itself.
+
+**If packages are missing:** the companion needs internet for apt, which the laptop shares only while you need it.
+
+```bash
+# laptop, a second terminal
+~/companion_internet/companion_internet.sh up
+# companion
+sudo apt update
+sudo apt install <the packages check printed>
+./setup_workspace.py --config setup.yaml check     # run it again until it passes
+# laptop
+~/companion_internet/companion_internet.sh down
+```
+
+`companion_internet.sh status` shows both sides if apt can't reach the internet.
+
+**If `check` warns that there are no RealSense udev rules:** without them the driver starts, but the IMU fails with
+`Permission denied`. Copy the laptop's rules over:
+
+```bash
+# laptop
+scp /lib/udev/rules.d/60-librealsense2-udev-rules.rules robot@192.168.4.2:/tmp/
+# companion
+sudo cp /tmp/60-librealsense2-udev-rules.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
+Then unplug the D435i and plug it back in, into the companion's **USB 3** port.
+
+### Step 3. Companion: build
 
 ```bash
 tmux new -s build
-cd ~/holybro_vio && ./setup_workspace.py --config setup.yaml build
+cd ~/holybro_vio
+./setup_workspace.py --config setup.yaml build
 ```
 
-The build is `colcon build --packages-up-to holybro_vio` with `MAKEFLAGS=-j2`. On the Atom it takes an hour or more,
-so run it in tmux: the ssh link over the Wi-Fi may drop.
+- It runs `colcon build --packages-up-to holybro_vio` with `MAKEFLAGS=-j2`, which builds ov_core, ov_init, ov_msckf
+  and holybro_vio.
+- On the Atom this takes an hour or more. Detach (Ctrl-b, then d) and come back with `tmux attach -t build`.
+- **Done:** `Summary: 4 packages finished`, then `[setup] built; in each terminal: source .../install/setup.bash`.
+- **`Killed signal terminated program cc1plus`:** the build ran out of the 4 GB of memory. Set `colcon.jobs: 1` in
+  `setup.yaml` on the laptop, `sync`, and run `build` again; it continues where it stopped.
+- **Any other error:** copy the first error message (scroll back in tmux) and stop there.
+- A rebuild is needed only after changes to OpenVINS or the patch. Changes to `launch/` and `config/` need only a
+  `sync`.
 
-If it stops with `Killed signal terminated program cc1plus`, the build ran out of the 4 GB of memory. Set
-`colcon.jobs: 1` in `setup.yaml` and run `build` again.
+## Testing on the drone, step by step
+
+Go in this order and only move on when the step before looks right. Each step separates one possible cause from the
+others:
+- **step 4:** the camera alone;
+- **step 5:** OpenVINS starting, with the drone still;
+- **step 6:** OpenVINS while moving, which is the real CPU load, with a full bag to replay on the laptop;
+- **step 8:** propeller vibration, in flight with RC only;
+- **step 9:** the CPU shared with the teleop.
+
+OpenVINS doesn't feed PX4 (yet), so in steps 8 and 9 it only rides along. PX4 flies on its own estimator.
+
+Steps 4-6 and 8-9 run on the companion, over ssh, inside tmux. In every new shell there, first:
+
+```bash
+source ~/holybro_vio/ros2_ws/install/setup.bash
+```
+
+### Step 4. Camera alone (bench)
+
+```bash
+tmux new -s vio
+pgrep -af realsense          # must print nothing: another driver (e.g. an old realsense_wifi launch) would hold the camera
+source ~/holybro_vio/ros2_ws/install/setup.bash
+ros2 launch holybro_vio realsense.launch.py
+```
+
+**In its log, check:**
+- `Device USB type: 3.x`. If it says 2.x, the camera is on a USB 2 port or cable: move it to the USB 3 port.
+- `RealSense Node Is Up!`
+- No warning about `depth_module.infra_profile`. If 640x360 at 15 Hz isn't accepted, the driver falls back to another
+  profile.
+- No `Permission denied` (step 2's udev rules).
+
+**Check the rates** in a second tmux window (Ctrl-b, then c):
+
+```bash
+source ~/holybro_vio/ros2_ws/install/setup.bash
+export ROS_DOMAIN_ID=10 ROS_LOCALHOST_ONLY=1     # the launch files' settings (dds in holybro_vio.yaml)
+ros2 daemon stop                                 # a daemon started with other settings sees nothing
+ros2 topic hz /camera/imu                        # about 200; Ctrl-C after a few lines
+ros2 topic hz /camera/infra1/camera_info         # about 15: one per image; Ctrl-C
+ros2 topic hz /camera/infra2/camera_info         # about 15; Ctrl-C
+```
+
+Then stop the camera with Ctrl-C in window 1 (Ctrl-b, then n switches windows).
+
+### Step 5. Bench test: OpenVINS with the drone still (motors off)
+
+The drone stands on the table and nobody touches it. The run records its VIO poses to
+`~/holybro_vio/data/bench_1/bag` (the default, `record:=poses`).
+
+```bash
+ros2 launch holybro_vio holybro_vio.launch.py run:=bench_1
+```
+
+**What should come, in order:**
+1. The camera driver's start-up (as in step 4).
+2. `openvins_start: waiting for /camera/infra1/camera_info, ...`, then `all there after ... s`.
+3. `openvins_start: /camera/infra1/image_rect_raw: 640x360, fx ...`: fx about 318 at 640x360. Then the same for
+   infra2 and `stereo: infra2 at (0.0500, ...) m from infra1`.
+4. `openvins_start: wrote .../bench_1/openvins (stereo, ..., td 0.004104 s)` and `starting ...run_subscribe_msckf`.
+5. `[vio_pose] no pose yet (...)` every few seconds until OpenVINS has initialised. That should take a few seconds
+   with the drone still.
+6. `[vio_pose] cam0 at (...) m in the IMU frame`: the left infrared camera's offset from the IMU, about 1-2 cm.
+7. Then one line per second, e.g. `[vio_pose] 15.0 Hz, delay 48 ms (max 71), camera at (0.01, 0.00, -0.01) m, ...`.
+
+**Let it run for 60 s.** In a second tmux window, look at the CPU:
+
+```bash
+top          # press 1 to show each core; note %CPU of realsense2_camera_node and run_subscribe_msckf, and %id (idle); q quits
+```
+
+Then stop the launch with Ctrl-C in window 1.
+
+**What to note:**
+- Hz: about 15.
+- delay: steady, not climbing.
+- Any `[holybro_vio]: the update is slower than the camera` warnings.
+- `camera at (...)` should stay where it starts, within a cm or two of (0, 0, 0): the origin is the IMU's position
+  at initialisation, and the camera sits next to it. While the drone hasn't moved, the zero-velocity update holds it
+  there.
+
+That zero-velocity update also skips OpenVINS's feature update. So the CPU load here is **lower** than in motion;
+step 6 shows the real load.
+
+**If no pose ever comes:**
+- `openvins_start` still waiting for something means the camera topics aren't there (go back to step 4).
+- `openvins_start` stopping with a message: send me that message (Ctrl-b, then [ scrolls back in tmux).
+- OpenVINS running but no pose: the drone must be completely still for ~2 s. Even a hand resting on it can be too
+  much.
+
+### Step 6. Hand-held bag: OpenVINS moving, recorded
+
+Put a tape mark on the floor or table where the drone stands, so it can go back to exactly the same spot. A walk of
+60-90 s records about 0.5-0.6 GB (about 7 MB/s): check that there is at least 1 GB free.
+
+```bash
+df -h ~
+ros2 launch holybro_vio holybro_vio.launch.py record:=all run:=handheld_1
+```
+
+1. Leave the drone on the mark until the `[vio_pose] ... Hz` lines appear, then 5 s more.
+2. Pick it up and walk for 60-90 s at walking pace:
+   - a loop around the room, with turns and some up and down;
+   - camera forward, at textured surroundings rather than a blank wall up close;
+   - no fast shaking.
+3. Put it back on the mark, with the same heading, and hold it still for 5 s.
+4. Stop with Ctrl-C.
+
+**What to note:**
+- The last status line. Its `camera at (...)` is the end point; the true end point is the start point (step 5's
+  value), so its distance from there is the drift over the walk. The bag has it too.
+- How Hz and delay behaved while walking (scroll back in tmux: Ctrl-b, then [).
+- Any `image(s) dropped` warnings.
+
+If someone can watch the laptop's ssh window during the walk, `top` in a second window shows the CPU in motion.
+
+`~/holybro_vio/data/handheld_1/` now holds:
+- `holybro_vio.yaml` (the settings used)
+- `openvins/` (OpenVINS's config, with the calibration it was given)
+- `bag/`: the VIO poses (`/holybro_vio/camera_pose`, `/tf`, `/ov_msckf/poseimu`), `/tf_static`, and with
+  `record:=all` both images, their camera_info and the IMU
+
+The rate, the delay and dropped images are in the bag as well: it stores when each pose arrived, next to the image
+time the pose is stamped with.
+
+### Step 7. Laptop: copy the runs back
+
+```bash
+mkdir -p ~/holybro_vio/data
+rsync -a --info=progress2 robot@192.168.4.2:holybro_vio/data/ ~/holybro_vio/data/
+```
+
+- This copies every run in the companion's `data/`; runs copied before are skipped.
+- Through the `pixhawk4` relay (~0.5 MB/s) a 0.6 GB run (`record:=all`) takes about 15-25 min; a poses-only run is a
+  few MB.
+- QGC's telemetry is slow while it copies, so do it with the drone on the bench.
+- `data/` is not in git.
+
+Then send me the notes from steps 5 and 6. I analyse `~/holybro_vio/data/bench_1` and `handheld_1`: rate, delay and
+drops from the bags, drift, and OpenVINS replayed on the bag on the laptop to tune its settings. To look at a run
+yourself, see "Replay and view a run" below. Before the first flight, the settings
+may change: tuned settings come as a commit to `sync`.
+
+### Step 8. First flight: RC in Position mode, OpenVINS riding along
+
+Only after step 6 looks right. Fly the way you normally do with the RC (Taranis, Position mode). Run nothing else on
+the companion: no px4_controller teleop or offboard scripts.
+
+```bash
+ros2 launch holybro_vio holybro_vio.launch.py record:=all run:=flight_1
+```
+
+1. The drone stands on the ground, motors off, until the `[vio_pose] ... Hz` lines appear.
+   - Start the launch **before arming**: idle propellers shake the IMU, and OpenVINS can't initialise then.
+   - If the launch is stopped later, it has to be restarted with the drone on the ground, disarmed.
+2. Arm with the RC and take off. Hover for a bit, then fly gently for 1-2 min.
+3. Land and disarm, wait 5 s, then stop the launch with Ctrl-C, **before** unplugging the battery. Ctrl-C closes
+   the bag; a power cut loses its last ~10 s and its `metadata.yaml` (see "If a bag wasn't closed").
+
+Copy `flight_1` back as in step 7 and send me the notes. If OpenVINS is fine hand-held but drifts or diverges in
+flight, the propellers' vibration on the IMU is the first suspect (see "IMU noise" under "Settings worth knowing").
+
+### Step 9. Teleoperated flight (later)
+
+Only once steps 6 and 8 show CPU to spare: `top` with idle left on the cores, and no `image(s) dropped` warnings. The
+px4_controller teleop runs on the same companion and streams the Offboard setpoints. If the CPU starves it, PX4
+leaves Offboard for its failsafe. That isn't dangerous with the RC as backup, but it ends the test.
+
+1. Start the launch as in step 8 (`record:=all run:=teleop_1`), with the drone on the ground, disarmed.
+2. Start the teleop as you normally do, in another tmux window.
+3. Keep the RC in hand, with the Offboard switch ready to flip back.
+4. Copy the run back as in step 7.
 
 ## Run (on the companion, over ssh)
 
@@ -97,9 +346,9 @@ Start with the drone on the ground, still, motors off. OpenVINS initialises once
 
 ```bash
 source ~/holybro_vio/ros2_ws/install/setup.bash
-ros2 launch holybro_vio holybro_vio.launch.py                 # camera + OpenVINS + status line
-ros2 launch holybro_vio holybro_vio.launch.py save:=true      # keep the run: ~/holybro_vio/data/<run>/
-ros2 launch holybro_vio holybro_vio.launch.py record:=true    # + bag of the input and the estimate (saves too)
+ros2 launch holybro_vio holybro_vio.launch.py                 # camera + OpenVINS + camera pose; bag of the poses
+ros2 launch holybro_vio holybro_vio.launch.py record:=all     # the bag also holds the input (images, IMU)
+ros2 launch holybro_vio holybro_vio.launch.py record:=none    # no bag, nothing kept
 ros2 launch holybro_vio holybro_vio.launch.py run:=hover_1    # the run's folder name (default: the start time)
 ```
 
@@ -107,42 +356,84 @@ Or in two terminals, so OpenVINS can be restarted without restarting the camera:
 
 ```bash
 ros2 launch holybro_vio realsense.launch.py
-ros2 launch holybro_vio openvins.launch.py [save:=true] [record:=true]
+ros2 launch holybro_vio openvins.launch.py [record:=all|none]
 ```
 
-All three take `config:=` (default `holybro_vio.yaml`): a file name in the package's `config/`, or a path.
+All three take `config:=` (default `holybro_vio.yaml`): a file name in the package's `config/`, or a path. A run name
+that already has a bag is refused: give another `run:=`.
 
 The status line:
 
 ```
-[vio_status] 15.0 Hz, delay 48 ms (max 71), at (0.12, -0.03, 0.85) m, std 0.02 m, 3.2 m travelled
+[vio_pose] 15.0 Hz, delay 48 ms (max 71), camera at (0.12, -0.03, 0.85) m, std 0.02 m, 3.2 m travelled
 ```
 
 | field | meaning |
 |---|---|
 | Hz | poses per second (one per processed image) |
 | delay | now minus the newest pose's capture time |
-| at | the IMU's position in OpenVINS's world frame `global` (z up, origin where it initialised) |
+| camera at | the camera's position in OpenVINS's world frame `global` (z up, origin = the IMU where it initialised) |
 | std | the position's standard deviation from the filter |
 | travelled | path length since initialisation |
 
 Before initialisation the status line says that no pose has come yet.
 
 **Topics:**
-- `/ov_msckf/poseimu` (PoseWithCovarianceStamped, one per image)
+- `/holybro_vio/camera_pose` (nav_msgs/Odometry, one per processed image): the **VIO camera pose**, i.e. the pose of
+  the left infrared camera's optical frame (OpenVINS's cam0: z forward, x right, y down) in `global`.
+  - `header.stamp` is the image's capture time; `child_frame_id` is the camera's own frame,
+    `camera_infra1_optical_frame` (from its camera_info).
+  - The pose covariance is the filter's, moved to the camera: position in `global`, orientation in the camera's
+    frame. The twist is not filled (zeros).
+  - It is computed from `/ov_msckf/poseimu` with the extrinsics OpenVINS was given (`openvins/kalibr_imucam_chain.yaml`
+    in the run's folder).
+- `/tf`: `global` → `camera_link`, one per pose (see "The TF tree" below).
+- `/ov_msckf/poseimu` (PoseWithCovarianceStamped, one per image): OpenVINS's own output, the IMU's pose
+  (`camera_imu_optical_frame`).
 - `/ov_msckf/odomimu` (Odometry at the IMU rate, computed only while someone subscribes)
 - `/ov_msckf/pathimu`, `/ov_msckf/trackhist` (the tracking image, only while someone subscribes)
 
-The pose is the IMU's (`camera_imu_optical_frame`: z forward, x right, y down).
+The topic name is `pose.topic` in `holybro_vio.yaml`.
 
-**Files:**
-- Without `save`/`record`: only OpenVINS's config, in `/tmp/holybro_vio/<run>/openvins/`.
-- With them, in `~/holybro_vio/data/<run>/`:
+**The TF tree** is one tree, with nothing disjoint and no frames added:
+
+```
+global                                  OpenVINS's world (z up, origin = the IMU where it initialised)
+└── camera_link                         /tf, from vio_pose.py, one per pose
+    ├── camera_infra1_frame             /tf_static, from the RealSense driver
+    │   └── camera_infra1_optical_frame = /holybro_vio/camera_pose
+    ├── camera_infra2_frame
+    │   └── camera_infra2_optical_frame
+    └── camera_gyro_frame, camera_accel_frame, ...
+        └── camera_imu_optical_frame    = /ov_msckf/poseimu
+```
+
+- `vio_pose.py` walks `/tf_static` up from the camera's frame to the root of the driver's tree (`camera_link`).
+  It publishes `global` → that root, placed so that `camera_infra1_optical_frame` comes out exactly at the VIO camera
+  pose.
+- The driver's static frames (both cameras, the IMU) then follow, so they all have a pose in `global`. Their
+  extrinsics are the same factory ones OpenVINS was given, so `camera_imu_optical_frame` matches `/ov_msckf/poseimu`.
+- If a static `base_link` → `camera_link` is added one day (the drone's body, e.g. for PX4), the root becomes
+  `base_link` and `vio_pose.py` attaches that instead, so the tree stays one.
+- OpenVINS's own tf (`openvins: publish_tf`, frames `imu`, `cam0`) is off. Turned on, it would hang a second, redundant
+  branch under `global`.
+- To check it live, from a second shell with the DDS settings above:
+  ```bash
+  ros2 run tf2_ros tf2_echo global camera_imu_optical_frame    # prints transforms: linked; Ctrl-C
+  ```
+
+**Files** (no text outputs; everything the run produces is in its bag):
+- `record:=poses` (default) or `all`, in `~/holybro_vio/data/<run>/`:
   - `holybro_vio.yaml` (the settings used)
-  - `openvins/` (the config)
-  - `openvins_timing.txt` (OpenVINS's per-image timing)
-  - `trajectory.txt` (TUM, from poseimu)
-  - `bag/` (with `record`)
+  - `openvins/` (OpenVINS's config)
+  - `bag/`, sqlite3:
+
+    | topic | poses | all |
+    |---|---|---|
+    | `/holybro_vio/camera_pose`, `/tf`, `/ov_msckf/poseimu`, `/tf_static` | yes | yes |
+    | `/camera/infra1/image_rect_raw` + `camera_info`, the same for infra2, `/camera/imu` | | yes |
+    | size | ~20 KB/s | ~7 MB/s |
+- `record:=none`: only OpenVINS's config, in `/tmp/holybro_vio/<run>/openvins/`.
 
 **DDS:** every process gets `ROS_DOMAIN_ID` 10 and `ROS_LOCALHOST_ONLY` 1 (`dds` in `holybro_vio.yaml`). To look at
 the topics from another ssh shell:
@@ -154,6 +445,55 @@ ros2 topic echo /ov_msckf/poseimu --once
 
 With `localhost_only: false` the laptop can see the topics. Subscribe to poses only there, never images: the pixhawk4
 relay carries ~4-5 Mbit/s, shared with QGC.
+
+## Replay and view a run (laptop)
+
+Copy the run back first (step 7). The bags are plain ROS 2 bags (Humble, sqlite3), which the laptop's ROS 2 (Jazzy)
+plays as they are; nothing needs to be built there.
+
+**In rviz**, two terminals:
+
+```bash
+# terminal 1: rviz with the view (start it first, so it sees the run from the beginning)
+rviz2 -d ~/holybro_vio/ros2_ws/src/holybro_vio/config/view.rviz
+# terminal 2
+ros2 bag info ~/holybro_vio/data/handheld_1/bag      # topics, message counts, duration
+ros2 bag play ~/holybro_vio/data/handheld_1/bag      # add -r 4 to play 4x faster; space pauses
+```
+
+- Fixed frame `global`: OpenVINS's world, z up, origin where it initialised, on a 1 m grid.
+- **Camera trail:** every camera pose at least 5 cm or 0.1 rad from the last one, as small axes (blue = where the
+  camera looks, red = its right, green = down). It keeps them all until the display is reset (Displays panel, Reset
+  button at the bottom), e.g. before playing the bag again.
+- **Camera:** the current camera pose (`camera_infra1_optical_frame` on `/tf`), as bigger axes.
+- **TF** (off; tick it in the Displays panel): the whole tree, every frame under `global`. The camera's frames are
+  only a few cm apart, so their names overlap.
+- The same view works live, on the companion's screen or on the laptop with `localhost_only: false`.
+
+**In a plotter of your own**, read `/holybro_vio/camera_pose` straight from the bag with `rosbag2_py`:
+
+```python
+from rclpy.serialization import deserialize_message
+from nav_msgs.msg import Odometry
+import rosbag2_py
+
+reader = rosbag2_py.SequentialReader()
+reader.open(rosbag2_py.StorageOptions(uri="data/handheld_1/bag", storage_id="sqlite3"),
+            rosbag2_py.ConverterOptions("cdr", "cdr"))
+reader.set_filter(rosbag2_py.StorageFilter(topics=["/holybro_vio/camera_pose"]))
+while reader.has_next():
+    topic, data, t_received = reader.read_next()      # t_received: when the bag got it [ns]
+    m = deserialize_message(data, Odometry)
+    t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9   # the image's capture time
+    p, q = m.pose.pose.position, m.pose.pose.orientation   # camera in global; q is x, y, z, w
+```
+
+`t_received` minus the stamp is the delay behind the camera, pose by pose; gaps between stamps of more than one image
+period (1/15 s) are images OpenVINS dropped or skipped.
+
+**If a bag wasn't closed** (the power went before Ctrl-C), `metadata.yaml` is missing and `ros2 bag play` refuses it.
+Rebuild it on the laptop after copying the run back: `ros2 bag reindex -s sqlite3 ~/holybro_vio/data/<run>/bag`. The
+last ~10 s before the cut (`record.max_cache_size`) are lost.
 
 ## CPU: if the Atom can't keep up
 
@@ -172,8 +512,8 @@ Steps, cheapest in accuracy first:
 4. `openvins: camera: infra1` (monocular). This is roughly half the tracking work, but scale then comes from the IMU
    alone.
 
-Check with `top` on the companion (the driver and OpenVINS should leave some idle), and with `openvins_timing.txt`
-(`save:=true`).
+Check with `top` on the companion (the driver and OpenVINS should leave some idle), and with the run's bag: the delay
+of each pose (when the bag received it minus its stamp) and the gaps between poses.
 
 ## Settings worth knowing
 
@@ -210,5 +550,5 @@ Check with `top` on the companion (the driver and OpenVINS should leave some idl
 ## Not done yet
 
 - Feeding PX4 (`/fmu/in/vehicle_visual_odometry` through the uXRCE-DDS agent).
-- A view on the laptop.
+- A live view on the laptop over the Wi-Fi (replays are viewed with `config/view.rviz`).
 - Loop closure.

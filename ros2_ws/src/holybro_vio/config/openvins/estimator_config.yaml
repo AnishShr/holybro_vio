@@ -4,11 +4,11 @@
 # (vins_visual_inertial_odometry, config/openvins/: OpenVINS's rs_d455 + static calibration), with the changes for a
 # drone and a slow CPU marked "holybro_vio". openvins_start.py copies this folder into the run's folder at each start,
 # writes kalibr_imucam_chain.yaml there from the camera (camera_info, /tf_static), sets the IMU topic in
-# kalibr_imu_chain.yaml, and sets max_cameras, use_stereo, record_timing_information and record_timing_filepath here.
+# kalibr_imu_chain.yaml, and sets max_cameras, use_stereo and record_timing_information (false) here.
 # Everything else is read from this file: edit it to tune (no rebuild). No colons in comments after values (OpenCV
 # then reads the value as a map).
 
-verbosity: "WARNING" # holybro_vio, INFO prints ~15 lines per image (vio_status.py prints a line per second instead); INFO also shows the initialisation
+verbosity: "WARNING" # holybro_vio, INFO prints ~15 lines per image (vio_pose.py prints a line per second instead); INFO also shows the initialisation
 
 use_fej: true # if first-estimate Jacobians should be used (enable for good consistency)
 integration: "rk4" # discrete, rk4, analytical (if rk4 or analytical used then analytical covariance propagation is used)
@@ -73,8 +73,8 @@ init_dyn_bias_a: [ 0.0, 0.0, 0.0 ] # initial accelerometer bias guess
 # ==================================================================
 # ==================================================================
 
-record_timing_information: false # openvins_start.py sets it (true when the run is saved)
-record_timing_filepath: "/tmp/traj_timing.txt" # openvins_start.py sets it (<run>/openvins_timing.txt)
+record_timing_information: false # holybro_vio, openvins_start.py sets it false (no text outputs; the run's bag has the poses)
+record_timing_filepath: "/tmp/traj_timing.txt" # unused
 
 # if we want to save the simulation state and its diagional covariance
 # use this with rosrun ov_eval error_simulation

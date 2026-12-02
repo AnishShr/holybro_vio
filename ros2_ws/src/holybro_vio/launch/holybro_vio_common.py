@@ -12,9 +12,9 @@ SCHEMA = {
     "dds": {"domain_id": int, "localhost_only": bool},
     "camera": {"namespace": str, "name": str, "parameters": dict},
     "openvins": {"camera": str, "template": str, "max_camera_queue": int, "publish_tf": bool},
-    "status": {"period": NUMBER},
+    "pose": {"topic": str, "period": NUMBER},
     "files": {"data_dir": str, "tmp_dir": str},
-    "record": {"storage": str},
+    "record": {"storage": str, "max_cache_size": int},
 }
 
 
@@ -52,8 +52,10 @@ def load(context):
         check("%s: %s" % (path, section), cfg[section], keys)
     if cfg["openvins"]["camera"] not in ("stereo", "infra1"):
         raise RuntimeError("%s: openvins camera %s: stereo or infra1" % (path, cfg["openvins"]["camera"]))
-    if cfg["status"]["period"] <= 0:
-        raise RuntimeError("%s: status period must be > 0" % path)
+    if cfg["pose"]["period"] <= 0:
+        raise RuntimeError("%s: pose period must be > 0" % path)
+    if not cfg["pose"]["topic"].startswith("/"):
+        raise RuntimeError("%s: pose topic %s: an absolute topic name" % (path, cfg["pose"]["topic"]))
     return path, cfg
 
 

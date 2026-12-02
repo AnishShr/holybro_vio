@@ -62,16 +62,25 @@ openvins:
   publish_tf: false        # OpenVINS's own tf (global -> imu at the IMU rate, imu -> cam0, cam1); nothing on board
                            # uses it, and it costs CPU
 
-# vio_status.py: one line per period on the launch's screen (rate, delay, position, uncertainty)
-status:
-  period: 1.0              # [s]
+# vio_pose.py: the VIO camera pose (the left infrared camera's optical frame, OpenVINS's cam0) from OpenVINS's IMU
+# pose, with the extrinsics OpenVINS was given; one line per period on the launch's screen (rate, delay, position,
+# uncertainty)
+pose:
+  topic: /holybro_vio/camera_pose  # nav_msgs/Odometry in OpenVINS's world frame "global" (pose + covariance; no twist),
+                                   # child frame the camera's (camera_infra1_optical_frame). Also on /tf: global ->
+                                   # camera_link, so the driver's static tree hangs under global (one tree)
+  period: 1.0              # [s] status line
 
-# Where runs go. Without save/record only OpenVINS's config is written, to <tmp_dir>/<run>
+# Where runs go. With record:=none only OpenVINS's config is written, to <tmp_dir>/<run>
 files:
-  data_dir: ~/holybro_vio/data   # save:=true / record:=true: <data_dir>/<run> (the repository's data/, not in git)
+  data_dir: ~/holybro_vio/data   # record:=poses (the default) / all: <data_dir>/<run> (the repository's data/, not in git)
   tmp_dir: /tmp/holybro_vio
 
-# record:=true: a ros2 bag of the input (both images, camera_info, IMU, /tf_static) and OpenVINS's pose, to replay
-# and compare estimators on the laptop. Costs CPU and ~7 MB/s of eMMC at 640x360x15 stereo
+# The run's bag, <data_dir>/<run>/bag. record:=poses (the default): pose.topic, /tf, /tf_static, /ov_msckf/poseimu
+# (~20 KB/s). record:=all also the input (images, camera_info, IMU), to replay estimators on the laptop: costs CPU
+# and ~7 MB/s of eMMC at 640x360x15 stereo
 record:
   storage: sqlite3         # sqlite3 (Humble's default) | mcap (needs ros-humble-rosbag2-storage-mcap)
+  max_cache_size: 262144   # [bytes] held in memory before writing (Humble's default, 100 MB, would keep a poses-only
+                           # bag in memory for the whole run, lost if the power goes before Ctrl-C). 256 KB: ~10 s of
+                           # poses, ~40 ms of record:=all
