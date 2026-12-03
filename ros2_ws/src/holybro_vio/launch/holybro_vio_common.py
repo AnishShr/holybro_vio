@@ -1,11 +1,15 @@
-"""What holybro_vio's launch files share: the YAML (config:=, every key required) and the DDS settings for every process
-they start. Not a launch file."""
+"""What holybro_vio's launch files share: the YAML (config:=, every key required), the DDS settings for every process
+they start, the run folder, and the OpenVINS, vio_pose and bag record actions (openvins.launch.py live,
+replay.launch.py from a bag). Not a launch file."""
 import os
+import shutil
+import time
 
 import yaml
 from ament_index_python.packages import get_package_share_directory
-from launch.actions import LogInfo, SetEnvironmentVariable
+from launch.actions import ExecuteProcess, LogInfo, SetEnvironmentVariable, Shutdown
 from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
 
 NUMBER = (int, float)
 SCHEMA = {
@@ -15,7 +19,10 @@ SCHEMA = {
     "pose": {"topic": str, "period": NUMBER},
     "files": {"data_dir": str, "tmp_dir": str},
     "record": {"storage": str, "max_cache_size": int},
+    "replay": {"start_delay": NUMBER, "end_wait": NUMBER, "clock": NUMBER},
 }
+STREAMS = {"stereo": ["infra1", "infra2"], "infra1": ["infra1"]}  # openvins.camera -> the infrared streams it uses
+POSE_TOPICS = ["/tf", "/tf_static", "/ov_msckf/poseimu"]  # recorded with pose.topic (record:=poses)
 
 
 def config_dir():
@@ -56,6 +63,9 @@ def load(context):
         raise RuntimeError("%s: pose period must be > 0" % path)
     if not cfg["pose"]["topic"].startswith("/"):
         raise RuntimeError("%s: pose topic %s: an absolute topic name" % (path, cfg["pose"]["topic"]))
+    replay = cfg["replay"]
+    if replay["start_delay"] <= 0 or replay["end_wait"] < 0 or replay["clock"] <= 0:
+        raise RuntimeError("%s: replay start_delay and clock must be > 0, end_wait >= 0" % path)
     return path, cfg
 
 
@@ -79,3 +89,72 @@ def flag(context, name):
     if value not in ("true", "false"):
         raise RuntimeError("%s:=%s: true or false" % (name, value))
     return value == "true"
+
+
+def choice(context, name, values):
+    value = LaunchConfiguration(name).perform(context).lower()
+    if value not in values:
+        raise RuntimeError("%s:=%s: one of %s" % (name, value, ", ".join(values)))
+    return value
+
+
+def run_folder(context, cfg, path, keep, default_name):
+    """(run_dir, bag_dir) for run:= (empty: default_name): <data_dir>/<run> if the run is kept, else <tmp_dir>/<run>.
+    Refuses a kept run whose bag exists; copies the YAML into a kept run's folder"""
+    run = LaunchConfiguration("run").perform(context) or default_name
+    if "/" in run or run in (".", ".."):
+        raise RuntimeError("run:=%s: a folder name, not a path" % run)
+    run_dir = os.path.join(os.path.expanduser(cfg["files"]["data_dir" if keep else "tmp_dir"]), run)
+    bag_dir = os.path.join(run_dir, "bag")
+    if keep and os.path.exists(bag_dir):
+        raise RuntimeError("%s exists already: give another run:=" % bag_dir)
+    os.makedirs(run_dir, exist_ok=True)
+    if keep:
+        shutil.copyfile(path, os.path.join(run_dir, os.path.basename(path)))  # the settings this run used
+    return run_dir, bag_dir
+
+
+def start_time():
+    return time.strftime("%Y-%m-%d_%H-%M-%S")
+
+
+def openvins(cfg, run_dir, source):
+    """openvins_start.py, which writes <run_dir>/openvins/ from the template and the camera (source: live, or a bag
+    folder holding the camera's topics), then becomes OpenVINS's node; its end ends the launch"""
+    ov = cfg["openvins"]
+    return Node(
+        package="holybro_vio", executable="openvins_start.py", namespace="ov_msckf", name="run_subscribe_msckf",
+        arguments=["--template", resolve(ov["template"]), "--run-dir", run_dir, "--camera", ov["camera"],
+                   "--camera-prefix", camera_prefix(cfg), "--source", source],
+        parameters=[{"publish_global_to_imu_tf": ov["publish_tf"], "publish_calibration_tf": ov["publish_tf"],
+                     "max_camera_queue": ov["max_camera_queue"]}],
+        output="screen", emulate_tty=True, on_exit=Shutdown(reason="OpenVINS has ended"))
+
+
+def vio_pose(cfg, run_dir, sim_time):
+    """vio_pose.py: the camera pose, /tf global -> camera_link, the status line. sim_time: its clock (for the delay)
+    is /clock (a replay's bag player) instead of this computer's"""
+    pose = cfg["pose"]
+    return Node(
+        package="holybro_vio", executable="vio_pose.py", name="vio_pose",
+        arguments=["--imu-pose-topic", "/ov_msckf/poseimu",
+                   "--imucam", os.path.join(run_dir, "openvins", "kalibr_imucam_chain.yaml"),
+                   "--camera-info-topic", camera_prefix(cfg) + "/infra1/camera_info",  # cam0 is infra1, stereo or not
+                   "--topic", pose["topic"], "--period", str(pose["period"])],
+        parameters=[{"use_sim_time": sim_time}],
+        output="screen", emulate_tty=True)
+
+
+def input_topics(cfg):
+    """The camera topics OpenVINS uses (openvins.camera): each stream's images and camera_info, then the IMU"""
+    prefix = camera_prefix(cfg)
+    streams = STREAMS[cfg["openvins"]["camera"]]
+    return [prefix + "/%s/%s" % (s, kind) for s in streams for kind in ("image_rect_raw", "camera_info")] + \
+        [prefix + "/imu"]
+
+
+def bag_record(cfg, bag_dir, topics):
+    return ExecuteProcess(
+        cmd=["ros2", "bag", "record", "-s", cfg["record"]["storage"], "--max-cache-size",
+             str(cfg["record"]["max_cache_size"]), "-o", bag_dir] + topics,
+        name="bag_record", output="screen")

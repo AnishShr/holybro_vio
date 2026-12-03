@@ -84,3 +84,10 @@ record:
   max_cache_size: 262144   # [bytes] held in memory before writing (Humble's default, 100 MB, would keep a poses-only
                            # bag in memory for the whole run, lost if the power goes before Ctrl-C). 256 KB: ~10 s of
                            # poses, ~40 ms of record:=all
+
+# replay.launch.py: OpenVINS again on a recorded run (record:=all) instead of the camera
+replay:
+  start_delay: 1.0         # [s] once OpenVINS subscribes, before the bag's first message (the player's publishers
+                           # must be discovered first, or its first messages are lost)
+  end_wait: 3.0            # [s] after the bag has played, before the launch ends (OpenVINS finishes what it holds)
+  clock: 100               # [Hz] /clock from the bag player: the bag's time, for vio_pose's delay and status period

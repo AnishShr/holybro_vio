@@ -4,8 +4,10 @@
 # config/rs_d455/kalibr_imu_chain.yaml (the D455 has the same Bosch BMI055), as the Jackal's stereo_vio uses it.
 # openvins_start.py sets rostopic to the camera's IMU topic (holybro_vio.yaml camera namespace/name).
 # T_i_b and the intrinsics below are identities: the driver's IMU frame is the body frame, no IMU intrinsics.
-# On the drone the propellers shake the IMU: if OpenVINS drifts or diverges in flight but not when the drone is
-# carried by hand, raise the noise densities (e.g. accelerometer_noise_density x5) before anything else.
+# holybro_vio: the noise densities are 10x OpenVINS's (below). The propellers shake the IMU: in hover_1 (2026-12-03)
+# the IMU's noise above ~10 Hz was 13x (accelerometer) and 11x (gyroscope) OpenVINS's values in the hover, ~25x at
+# touchdown, while the camera tracked fine. With OpenVINS's values the updates rejected most features in flight and all
+# of them from the descent on. The random walks are OpenVINS's.
 
 imu0:
   T_i_b:
@@ -22,9 +24,12 @@ imu0:
   # Inflated values (to account for unmodelled effects)
   #  - white noise multiplied by 2
   #  - bias random walk multiplied by 10
-  accelerometer_noise_density: 0.00207649074
+  #accelerometer_noise_density: 0.00207649074
+  #gyroscope_noise_density: 0.00020544166
+  # holybro_vio, the white noise x10 again, for the propellers' vibration (header)
+  accelerometer_noise_density: 0.0207649074
   accelerometer_random_walk: 0.00041327852
-  gyroscope_noise_density: 0.00020544166
+  gyroscope_noise_density: 0.0020544166
   gyroscope_random_walk: 0.00001110622
   rostopic: /camera/imu
   time_offset: 0.0

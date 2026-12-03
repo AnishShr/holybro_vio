@@ -130,7 +130,10 @@ class Setup(object):
     def sync(self):
         self.check_patched("sync")
         target = "%s:%s/" % (self.need("companion.ssh"), self.need("companion.path").rstrip("/"))
-        cmd = ["rsync", "-a", "--delete", "--info=stats1"]
+        # -rlp, not -a: no -t, so a file that changed gets the companion's time when it arrives. With the laptop's
+        # time (-a), a file edited before the companion's last build looks older than that build, and the build
+        # skips it. --checksum: changed = different content (the times always differ now)
+        cmd = ["rsync", "-rlp", "--checksum", "--delete", "--info=stats1"]
         cmd += ["--exclude=" + e for e in self.need("companion.exclude")]
         self.run(cmd + [self.root + "/", target])
         if not self.dry:

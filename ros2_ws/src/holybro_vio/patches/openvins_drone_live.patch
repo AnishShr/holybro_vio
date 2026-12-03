@@ -1,5 +1,21 @@
+diff --git a/ov_msckf/src/core/VioManager.h b/ov_msckf/src/core/VioManager.h
+index 3fd7089..162e6f0 100644
+--- a/ov_msckf/src/core/VioManager.h
++++ b/ov_msckf/src/core/VioManager.h
+@@ -96,7 +96,10 @@ public:
+   void initialize_with_gt(Eigen::Matrix<double, 17, 1> imustate);
+ 
+   /// If we are initialized or not
+-  bool initialized() { return is_initialized_vio && timelastupdate != -1; }
++  /// holybro_vio: as soon as the initializer has succeeded. Stock OpenVINS also waits for the first feature update
++  /// (timelastupdate != -1), which needs 5 clones; a platform that initializes at rest gets zero-velocity updates
++  /// instead, which add no clones, so the ROS node published nothing until it first moved
++  bool initialized() { return is_initialized_vio; }
+ 
+   /// Timestamp that the system was initialized at
+   double initialized_time() { return startup_time; }
 diff --git a/ov_msckf/src/ros/ROS2Visualizer.cpp b/ov_msckf/src/ros/ROS2Visualizer.cpp
-index e91cd74..38a6fdb 100644
+index e91cd74..e40dc25 100644
 --- a/ov_msckf/src/ros/ROS2Visualizer.cpp
 +++ b/ov_msckf/src/ros/ROS2Visualizer.cpp
 @@ -170,9 +170,16 @@ void ROS2Visualizer::setup_subscribers(std::shared_ptr<ov_core::YamlParser> pars
@@ -52,7 +68,7 @@ index e91cd74..38a6fdb 100644
  
  void ROS2Visualizer::publish_state() {
 diff --git a/ov_msckf/src/ros/ROS2Visualizer.h b/ov_msckf/src/ros/ROS2Visualizer.h
-index a737f80..838957c 100644
+index a737f80..abd0be1 100644
 --- a/ov_msckf/src/ros/ROS2Visualizer.h
 +++ b/ov_msckf/src/ros/ROS2Visualizer.h
 @@ -188,6 +188,12 @@ protected:

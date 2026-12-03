@@ -27,6 +27,7 @@ It is ported to ROS 2 and adjusted for a drone and a slow CPU.
 | `holybro_vio.launch.py` | the two below, from one YAML |
 | `realsense.launch.py` | `realsense2_camera_node`: infra1 + infra2, fixed exposure 6000 us, projector off; IMU united at ~200 Hz |
 | `openvins.launch.py` | `openvins_start.py` → `run_subscribe_msckf`; `vio_pose.py`; `ros2 bag record` |
+| `replay.launch.py` | the same, fed from a recorded run's bag instead of the camera (`replay_play.py` → `ros2 bag play`) |
 
 - `openvins_start.py` waits for the camera (camera_info, images, IMU, `/tf_static`). It writes
   `<run_dir>/openvins/` from `config/openvins/` and the camera's calibration, then becomes OpenVINS's node
@@ -36,6 +37,8 @@ It is ported to ROS 2 and adjusted for a drone and a slow CPU.
   and prints one status line per second.
 - The bag records the VIO poses by default (`record:=poses`). `record:=all` adds the input (images, IMU) for replays
   through estimators, and `record:=none` records nothing.
+- `replay.launch.py` runs OpenVINS again on such a run, with the current settings and at any speed (see "Replay a run
+  through OpenVINS").
 - No text files are written: what a run produces is in its bag, to replay and view in rviz (`config/view.rviz`) or a
   plotter of your own.
 
@@ -43,7 +46,7 @@ It is ported to ROS 2 and adjusted for a drone and a slow CPU.
 
 - `ros2_ws/src/holybro_vio/`: this repository's ROS 2 package:
   - `launch/`
-  - `config/holybro_vio.yaml`: DDS, camera, which cameras OpenVINS uses, the camera pose, files, the bag
+  - `config/holybro_vio.yaml`: DDS, camera, which cameras OpenVINS uses, the camera pose, files, the bag, replays
   - `config/openvins/`: OpenVINS's own tuning
   - `config/view.rviz`: rviz view of the VIO poses (a replayed bag, or live)
   - `scripts/`
@@ -93,8 +96,13 @@ cd ~/holybro_vio
 
 - **`sources`** initialises the OpenVINS submodule at v2.7 and applies `openvins_drone_live.patch`. Expect
   `ros2_ws/src/open_vins: 1 patch(es) applied` the first time, and `patched already` after that.
+  - If the patch has changed since this clone's submodule was patched, `sources` stops and prints the command that
+    resets the submodule; run it, then `sources sync` again.
+  - After a patch change the companion has to build again (step 3): `sync` alone keeps the old OpenVINS.
 - **`sync`** rsyncs the repository to `robot@192.168.4.2:holybro_vio/` (`companion` in `setup.yaml`) and ends with
   rsync's statistics.
+  - A file whose content changed gets the companion's time when it arrives, so the next `build` sees it as new. (A
+    copy with the laptop's times could look older than the companion's last build, and the build would skip it.)
   - It leaves out `.git` and OpenVINS's data, evaluation and docs.
   - On the companion it leaves `build/`, `install/`, `log/` and `data/` alone.
 - `--dry-run` before the steps prints the commands without running them.
@@ -227,7 +235,8 @@ ros2 launch holybro_vio holybro_vio.launch.py run:=bench_1
    infra2 and `stereo: infra2 at (0.0500, ...) m from infra1`.
 4. `openvins_start: wrote .../bench_1/openvins (stereo, ..., td 0.004104 s)` and `starting ...run_subscribe_msckf`.
 5. `[vio_pose] no pose yet (...)` every few seconds until OpenVINS has initialised. That should take a few seconds
-   with the drone still.
+   with the drone still. From then on the poses come while it stands still (the patch's change 3; stock OpenVINS
+   publishes nothing until the drone first moves).
 6. `[vio_pose] cam0 at (...) m in the IMU frame`: the left infrared camera's offset from the IMU, about 1-2 cm.
 7. Then one line per second, e.g. `[vio_pose] 15.0 Hz, delay 48 ms (max 71), camera at (0.01, 0.00, -0.01) m, ...`.
 
@@ -255,6 +264,8 @@ step 6 shows the real load.
 - `openvins_start` stopping with a message: send me that message (Ctrl-b, then [ scrolls back in tmux).
 - OpenVINS running but no pose: the drone must be completely still for ~2 s. Even a hand resting on it can be too
   much.
+- Poses only once the drone is moved (or the motors start): the companion's OpenVINS was built without the patch's
+  change 3. `sources sync` on the laptop, then `build` on the companion (steps 1 and 3).
 
 ### Step 6. Hand-held bag: OpenVINS moving, recorded
 
@@ -324,6 +335,9 @@ ros2 launch holybro_vio holybro_vio.launch.py record:=all run:=flight_1
 2. Arm with the RC and take off. Hover for a bit, then fly gently for 1-2 min.
 3. Land and disarm, wait 5 s, then stop the launch with Ctrl-C, **before** unplugging the battery. Ctrl-C closes
    the bag; a power cut loses its last ~10 s and its `metadata.yaml` (see "If a bag wasn't closed").
+   - Check the poses after touchdown: once the drone has moved, no zero-velocity update holds the estimate when it
+     stops, only the camera does. With the IMU noise x10 the `hover_1` replay held still after landing (2 cm); with
+     OpenVINS's values it slid 9 m (see "Results so far").
 
 Copy `flight_1` back as in step 7 and send me the notes. If OpenVINS is fine hand-held but drifts or diverges in
 flight, the propellers' vibration on the IMU is the first suspect (see "IMU noise" under "Settings worth knowing").
@@ -495,6 +509,47 @@ period (1/15 s) are images OpenVINS dropped or skipped.
 Rebuild it on the laptop after copying the run back: `ros2 bag reindex -s sqlite3 ~/holybro_vio/data/<run>/bag`. The
 last ~10 s before the cut (`record.max_cache_size`) are lost.
 
+## Replay a run through OpenVINS (companion)
+
+A run recorded with `record:=all` holds everything OpenVINS used: the images, the IMU, `camera_info` and
+`/tf_static`. `replay.launch.py` feeds it to OpenVINS again instead of the camera. A replay is a new run of its own,
+`<data_dir>/<recorded run>_replay_<start time>` (or `run:=`), with the same contents as a live run's folder. Use it:
+- to try changes to `config/openvins/` on a run you already have, without flying again;
+- to tell whether the CPU is the problem: at `rate:=0.5` OpenVINS gets twice the time per image.
+
+It runs on the companion, where OpenVINS is built. The recorded run must still be in `~/holybro_vio/data/` there;
+`sync` doesn't remove it. **Stop the camera driver first:** the bag plays the camera's topics, and `replay_play.py`
+refuses to start if something else already publishes them.
+
+```bash
+source ~/holybro_vio/ros2_ws/install/setup.bash
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1               # as fast as it was recorded
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 rate:=0.5     # half speed
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 run:=hover_1_noise10  # its own name
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 record:=none     # keep nothing
+```
+
+**What happens:**
+1. `openvins_start` reads the camera's calibration from the bag itself, writes the replay's `openvins/` from the
+   current `config/openvins/`, and starts OpenVINS.
+2. `replay_play` waits until OpenVINS has subscribed to the IMU and the images, then plays the bag from its first
+   message: the camera topics OpenVINS uses and `/tf_static`, not the run's old outputs. It also publishes `/clock`
+   (the bag's time).
+3. The `[vio_pose]` lines come as in a live run. Its clock is the bag's, so `Hz` counts poses per second of camera
+   time (15 if OpenVINS keeps up), and `delay` is in the bag's time (the real delay times the rate).
+4. When the bag has played, the launch ends `replay.end_wait` s later, and the replay's bag is closed.
+
+**The replay's bag** has the same topics as a live run's (`record:=poses`), plus `/ov_msckf/points_msckf` and
+`/ov_msckf/points_slam`: the features each update used. Their count per image shows whether OpenVINS's camera updates
+are working. OpenVINS publishes them only when something subscribes, so recording them costs some CPU. `record:=none`
+keeps nothing (OpenVINS's config goes to `/tmp/holybro_vio/<run>`).
+
+**What the rate changes, and what it doesn't:** OpenVINS uses the images' and IMU's own stamps, so with enough CPU
+the estimate is the same at any rate. The rate only changes how much CPU time each image gets. If a replay at
+`rate:=0.5` still goes wrong where the flight did, the CPU wasn't the cause.
+
+Copy a replay back and view it like any run (step 7, then "Replay and view a run").
+
 ## CPU: if the Atom can't keep up
 
 OpenVINS runs its whole update for an image inside the IMU callback. If an update takes longer than the time between
@@ -513,7 +568,8 @@ Steps, cheapest in accuracy first:
    alone.
 
 Check with `top` on the companion (the driver and OpenVINS should leave some idle), and with the run's bag: the delay
-of each pose (when the bag received it minus its stamp) and the gaps between poses.
+of each pose (when the bag received it minus its stamp) and the gaps between poses. Settings can be tried on a recorded
+run first (`replay.launch.py`, "Replay a run through OpenVINS").
 
 ## Settings worth knowing
 
@@ -523,9 +579,23 @@ of each pose (when the bag received it minus its stamp) and the gaps between pos
 - **Initialisation:** static, with zero-velocity updates (`try_zupt`) until the first motion only
   (`zupt_only_at_beginning: true`). It needs the drone still, so start it before arming: idle propellers shake the
   IMU.
-- **IMU noise** (`config/openvins/kalibr_imu_chain.yaml`): OpenVINS's D455/BMI055 values, as on the Jackal. If it
-  drifts or diverges in flight but not when the drone is carried by hand, the propellers' vibration is the suspect:
-  raise `accelerometer_noise_density` (e.g. x5) first.
+  - While it stands still after initialising, the zero-velocity update holds it, and the poses come at 15 Hz (the
+    patch's change 3).
+  - After the first motion there are no zero-velocity updates. When the drone stops again (after landing), only the
+    camera holds the estimate. In `hover_1` (2026-12-03), with OpenVINS's IMU noise, the camera updates had stopped
+    during the descent and the estimate drifted 10 m in the 15 s on the ground; replayed with the IMU noise x10 it
+    stayed within 2 cm ("Results so far"). A steady hover can
+    look as still to the camera as the ground does (OpenVINS's test is less than 0.5 px of image motion between
+    frames), so zero-velocity updates in flight could stop the estimate in the air. That is why they stay off after
+    the start.
+- **IMU noise** (`config/openvins/kalibr_imu_chain.yaml`): the accelerometer's and gyroscope's noise densities are 10x
+  OpenVINS's D455/BMI055 values (the Jackal uses them as they are); the random walks are unchanged.
+  - Why: the propellers shake the IMU. In `hover_1` (2026-12-03) its noise above ~10 Hz was 13x (accelerometer) and
+    11x (gyroscope) OpenVINS's values in the hover, ~25x at touchdown. With OpenVINS's values, OpenVINS trusted its
+    IMU prediction too much and rejected the camera's features as outliers: ~2 per image in flight, none from the
+    descent on, after which it ran on the IMU alone. The camera tracked fine throughout.
+  - If the estimate gets noisy or jumpy, the noise is now too high. The lasting fix is mechanical: damp the camera's
+    mount, so the propellers shake it less.
 - **Changes from the Jackal's OpenVINS config** are marked `holybro_vio` in `estimator_config.yaml`:
   - verbosity WARNING (INFO prints ~15 lines per image; INFO also shows the initialisation)
   - ZUPT only at the start
@@ -538,7 +608,8 @@ of each pose (when the bag received it minus its stamp) and the gaps between pos
 
 ## The OpenVINS patch
 
-`ros2_ws/src/holybro_vio/patches/openvins_drone_live.patch` changes only `ov_msckf/src/ros/ROS2Visualizer.{cpp,h}`:
+`ros2_ws/src/holybro_vio/patches/openvins_drone_live.patch` changes `ov_msckf/src/ros/ROS2Visualizer.{cpp,h}` and one
+line of `ov_msckf/src/core/VioManager.h`:
 
 1. **IMU queue.** The IMU subscription keeps 1000 messages, as the ROS 1 node's queue does. Stock v2.7 uses
    `SensorDataQoS()`, which keeps 5. The update runs inside the IMU callback, and all of the node's callbacks share
@@ -546,6 +617,46 @@ of each pose (when the bag received it minus its stamp) and the gaps between pos
    loses IMU data. On the laptop updates are shorter than that; on the Atom they won't be.
 2. **Camera queue limit.** The node parameter `max_camera_queue` (from `holybro_vio.yaml`) caps the camera queue; 0
    means no limit, as in stock OpenVINS.
+3. **Poses at rest.** `VioManager::initialized()` is true as soon as the initialiser has succeeded.
+   - **Stock behaviour:** stock OpenVINS also waits for its first feature update. That update needs 5 clones (stored
+     past camera poses). A drone that initialises standing still gets zero-velocity updates instead, and those add no
+     clones. So stock OpenVINS publishes nothing until the drone first moves.
+   - **Seen in `hover_1` (2026-12-03):** 60 s on the ground without a pose, although OpenVINS had initialised. The
+     first pose came 1.8 s after the motors started.
+   - **With the change:** the poses come on the ground. You can see that OpenVINS is up before arming, and PX4 will
+     need vision data before arming once OpenVINS feeds it.
+
+## Results so far
+
+### `hover_1` (2026-12-03): hover at ~1.1 m in a classroom, RC Position mode, `record:=all`
+
+Live, and replayed on the companion at `rate:=0.5` (plots in `data/hover_1_replay_2026-12-03_17-00-05/` and
+`data/hover_1_noise10/` on the laptop):
+
+| | live (OpenVINS's IMU noise) | replay, same settings | replay, IMU noise x10 |
+|---|---|---|---|
+| poses on the ground before take-off | none (before the patch's change 3) | from +2 s, held at 0 | from +2 s, held at 0 |
+| hover height | 0.9 m | 1.12 m | 1.13 m |
+| height at touchdown | −0.6 m | −0.37 m | −0.05 m |
+| drift in the 15 s on the ground after landing | 10 m | 9.3 m | 0.02 m |
+| SLAM features from touchdown on | (not recorded) | 0 | 22-25 |
+
+- **The CPU wasn't the cause.** At half speed OpenVINS processed every image and still went wrong where the flight
+  did. At full speed the Atom is slower (150-220 ms delay in flight, 38 images skipped) but gives the same estimate
+  within 0.3 m.
+- **The camera wasn't the cause.** An offline KLT tracker on the recorded images kept 150 features, almost all of them
+  RANSAC inliers, through the descent and touchdown.
+- **The IMU noise was.** The propellers' vibration made the IMU ~10x noisier than OpenVINS's values (see "IMU
+  noise" under "Settings worth knowing"). OpenVINS then trusted the IMU too much, dropped its SLAM features during
+  the descent and ran on the IMU alone from there. With the noise x10 it keeps them through touchdown.
+- **No effect:** `fi_max_baseline: 200` (triangulation limit). The features OpenVINS used were already 4-5 m away.
+- **Open:**
+  - Only ~2 MSCKF features per image in flight, with either noise setting. The cause is unknown, and it doesn't
+    seem to hurt.
+  - No ground truth: the estimate's hover height and landing spot (0.2 m from take-off) are unchecked. The PX4 log
+    or mocap would settle them.
+  - The x10 noise is tested in replays at half speed only. Next: a replay at `rate:=1.0`, then a flight with
+    `record:=all`.
 
 ## Not done yet
 

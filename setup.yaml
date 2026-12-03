@@ -26,11 +26,11 @@ apt:
   - ros-humble-tf2-ros
   - ros-humble-tf2-geometry-msgs
   - ros-humble-realsense2-camera     # the D435i driver (realsense.launch.py)
-  - ros-humble-rosbag2               # record:=true
+  - ros-humble-rosbag2               # the run's bag (record:=), replays (replay.launch.py, rosbag2_py)
   - tmux                             # the build takes an hour or more on the Atom: run it in tmux
 
 # Python modules the scripts and launch files import (check imports them with ROS sourced)
-python_modules: [numpy, yaml, cv2, rclpy, launch, launch_ros, ament_index_python]
+python_modules: [numpy, yaml, cv2, rclpy, launch, launch_ros, ament_index_python, rosbag2_py]
 
 # The RealSense udev rules: without them the IMU fails with "Permission denied" (seen on the companion 2026-11-09;
 # apt's ros-humble-librealsense2 doesn't install them). check warns if none of these exists
@@ -45,7 +45,7 @@ udev_rules:
 sources:
   - path: ros2_ws/src/open_vins       # rpng/open_vins v2.7 (93adc24): ov_core, ov_init, ov_msckf
     patches:
-      - ros2_ws/src/holybro_vio/patches/openvins_drone_live.patch   # IMU queue 1000, max_camera_queue
+      - ros2_ws/src/holybro_vio/patches/openvins_drone_live.patch   # IMU queue 1000, max_camera_queue, poses at rest
 
 # sync: the repository from the laptop to the companion with rsync over ssh. The companion gets no .git (it builds
 # what the laptop prepared), and none of OpenVINS's data, evaluation or docs (~400 MB, not built). Excluded paths are

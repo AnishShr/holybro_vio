@@ -2,7 +2,8 @@
 
 OpenVINS v2.7 live on board the Holybro PX4 Vision Autonomy Development Kit: its companion computer runs the front
 RealSense D435i's driver, OpenVINS (KLT + MSCKF, CPU only), the VIO camera pose with a status line, and a bag of the
-poses (of the input too with `record:=all`). User-facing docs: `README.md`.
+poses (of the input too with `record:=all`). `replay.launch.py` runs OpenVINS again on such a recorded run instead of
+the camera. User-facing docs: `README.md`.
 
 ## Platform
 
@@ -40,6 +41,23 @@ poses (of the input too with `record:=all`). User-facing docs: `README.md`.
 - The CPU is the constraint: keep per-image work in Python out of the loop (vio_pose.py handles poses only), and
   measure on the companion before raising rates or feature counts.
 - Changing behaviour means updating `README.md` in the same change.
+
+## What the runs have shown (README "Results so far")
+
+- `hover_1` (2026-12-03) is the reference run: recorded with `record:=all`, so it can be replayed
+  (`replay.launch.py`). Test OpenVINS config changes on it at `rate:=0.5` before flying them; `rate:=0.5` also
+  separates CPU problems from estimator problems.
+- The propellers' vibration makes the D435i's IMU ~10x noisier than OpenVINS's values (13x accelerometer, 11x
+  gyroscope in the hover, ~25x at touchdown, high-passed). With OpenVINS's values the SLAM features were dropped during
+  the descent and the estimate ran on the IMU alone (10 m drift after landing). The noise densities are now x10 in
+  `kalibr_imu_chain.yaml`: the replay keeps its features through touchdown and holds within 2 cm after landing.
+- Ruled out: the CPU (same failure at half speed), the camera (an offline KLT keeps 150 inliers through touchdown),
+  `fi_max_baseline` (no effect; accepted features are 4-5 m deep).
+- Open: only ~2 MSCKF features per image in flight with either noise setting (cause unknown); no ground truth yet;
+  the x10 noise hasn't been flown live or replayed at full speed.
+- OpenVINS publishes no poses while ZUPT holds it unless the patch's "poses at rest" change is built (VioManager.h).
+- Analyses read the run's bag(s) on the laptop with rosbag2_py (poses, `/ov_msckf/points_*` counts, the recorded
+  images); the scripts are throwaway, not part of the package.
 
 ## Working with the user
 

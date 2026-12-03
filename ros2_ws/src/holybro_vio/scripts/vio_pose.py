@@ -20,12 +20,16 @@ and one line per period on the launch's screen, readable over ssh without rviz:
 
   Hz        poses per second (one per image OpenVINS processed: the camera's rate if it keeps up)
   delay     now minus the newest pose's stamp (the image's capture time on this computer's clock), and the largest
-            in the period. If it climbs, OpenVINS is slower than the camera: see the README (CPU)
+            in the period. If it climbs, OpenVINS is slower than the camera: see the README (CPU). "Now" is the
+            node's clock: in a replay (use_sim_time, replay.launch.py) the bag's /clock, so the delay is in the
+            bag's time (real delay x the playback rate). The status period runs on the same clock, so Hz stays
+            poses per second of camera time at any playback rate
   camera at the camera's position in global [m]
   std       the position's standard deviation from the filter's covariance [m]
   travelled path length since initialisation [m]
 
-Before the first pose it says what OpenVINS waits for. Writes no files. Started by launch/openvins.launch.py.
+Before the first pose it says what OpenVINS waits for. Writes no files. Started by launch/openvins.launch.py and
+launch/replay.launch.py.
 
   vio_pose.py --imu-pose-topic /ov_msckf/poseimu --imucam PATH --camera-info-topic /camera/infra1/camera_info
               --topic /holybro_vio/camera_pose --period 1.0 [--ros-args ...]
@@ -132,6 +136,10 @@ class Pose:
         say("%s -> %s and /tf (global -> the root of the camera's static tree), cam0's extrinsics from %s",
             a.imu_pose_topic, a.topic, a.imucam)
 
+    def now(self):
+        """The node's clock [s]: this computer's, or /clock with use_sim_time (a replay: the bag's time)"""
+        return self.node.get_clock().now().nanoseconds * 1e-9
+
     def on_info(self, msg):
         if self.cam_frame is None:
             self.cam_frame = msg.header.frame_id
@@ -192,7 +200,7 @@ class Pose:
             self.travelled += float(np.linalg.norm(p_gc - self.last_pos))
         self.last_pos = p_gc
         self.count += 1
-        self.max_delay = max(self.max_delay, time.time() - stamp)
+        self.max_delay = max(self.max_delay, self.now() - stamp)
         self.last, self.last_cov, self.t_last_msg = odom, P, time.monotonic()
 
     def publish_tf(self, header, R_gc, p_gc):
@@ -223,7 +231,8 @@ class Pose:
             waited = now - self.t_start
             if int(waited) % 5 == 0 or waited < self.a.period * 1.5:
                 say("no pose yet (%.0f s): OpenVINS initialises once the drone has stood still for ~2 s "
-                    "(on the ground, motors off); it first waits for the camera", waited)
+                    "(on the ground, motors off), then publishes while it stands; it first waits for the camera. "
+                    "None after that: README step 5", waited)
             return
         if self.count == 0:
             say("no pose for %.1f s: OpenVINS stopped, or the camera did", now - self.t_last_msg)
@@ -233,7 +242,7 @@ class Pose:
         p = m.pose.pose.position
         std = math.sqrt(max(0.0, float(np.trace(self.last_cov[:3, :3]))))
         say("%.1f Hz, delay %.0f ms (max %.0f), camera at (%.2f, %.2f, %.2f) m, std %.2f m, %.1f m travelled",
-            self.count / self.a.period, 1000 * (time.time() - stamp), 1000 * self.max_delay, p.x, p.y, p.z, std,
+            self.count / self.a.period, 1000 * (self.now() - stamp), 1000 * self.max_delay, p.x, p.y, p.z, std,
             self.travelled)
         self.count, self.max_delay = 0, 0.0
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Write this run's OpenVINS config from the live D435i, then become OpenVINS (os.execv): one launch node does both,
-and OpenVINS starts only once its config exists. ROS 2 Humble port of the OpenVINS part of the Jackal's vio_start.py
-(vins_visual_inertial_odometry, stereo_vio). Started by launch/openvins.launch.py.
+"""Write this run's OpenVINS config from the D435i (live, or a recorded run's bag), then become OpenVINS (os.execv):
+one launch node does both, and OpenVINS starts only once its config exists. ROS 2 Humble port of the OpenVINS part of
+the Jackal's vio_start.py (vins_visual_inertial_odometry, stereo_vio). Started by launch/openvins.launch.py (live) and
+launch/replay.launch.py (bag).
 
-  openvins_start.py --template DIR --run-dir DIR --camera stereo|infra1 --camera-prefix /camera
+  openvins_start.py --template DIR --run-dir DIR --camera stereo|infra1 --camera-prefix /camera --source live|BAG
                     [--dry-run] [--ros-args ...]
 
 --template       OpenVINS's settings folder (config/openvins: estimator_config.yaml + kalibr_imu_chain.yaml, no
@@ -11,12 +12,14 @@ and OpenVINS starts only once its config exists. ROS 2 Humble port of the OpenVI
 --run-dir        the run's folder; the config goes to <run-dir>/openvins/ (replaced at each start)
 --camera         stereo: infra1 + infra2 + IMU | infra1: left infrared + IMU
 --camera-prefix  the driver's topics: <prefix>/infra1/image_rect_raw, <prefix>/infra1/camera_info, <prefix>/imu
+--source         live: from the running camera's topics | BAG: a bag folder (metadata.yaml) recorded with
+                 record:=all, read directly (its first messages), so OpenVINS can be running before the bag plays
 --dry-run        write the config and print OpenVINS's command, don't start it
 --ros-args ...   from the launch (node name, namespace, parameters file): passed on to run_subscribe_msckf, with
                  config_path set to <run-dir>/openvins/estimator_config.yaml
 
-Read from the camera (the first message of each topic, /tf_static latched; it waits for them and says every 5 s what
-is still missing):
+Read from the camera (the first message of each topic, /tf_static latched; live, it waits for them and says every 5 s
+what is still missing):
   camera_info   image size, pinhole intrinsics + plumb_bob (radtan) distortion: the factory calibration
   the images    each camera's frame (the image header's)
   the IMU       the IMU's frame
@@ -83,27 +86,79 @@ def frame_pose(frame, tree):
     return frame, T
 
 
+def topic_types(info_topics, image_topics, imu_topic):
+    from sensor_msgs.msg import CameraInfo, Image, Imu
+    types = {t: CameraInfo for t in info_topics}
+    types.update({t: Image for t in image_topics})
+    types[imu_topic] = Imu
+    return types
+
+
+def still_missing(types, first, tree, image_topics, imu_topic):
+    """What is still needed: topics without a first message, /tf_static, or the static links camera -> IMU"""
+    left = [t for t in types if t not in first] + ([] if tree else ["/tf_static"])
+    if left:
+        return left
+    imu_root = frame_pose(first[imu_topic].header.frame_id, tree)[0]
+    return ["/tf_static linking %s to %s" % (first[t].header.frame_id, first[imu_topic].header.frame_id)
+            for t in image_topics if frame_pose(first[t].header.frame_id, tree)[0] != imu_root]
+
+
+def found(first, tree, info_topics, image_topics, imu_topic):
+    return ({t: first[t] for t in info_topics}, {t: first[t].header.frame_id for t in image_topics},
+            first[imu_topic].header.frame_id, tree)
+
+
+def read_bag(bag, info_topics, image_topics, imu_topic):
+    """read_live's result from a recorded run's bag (record:=all): the first message of each topic and the /tf_static
+    messages up to 0.5 s (bag time) after the last of them"""
+    import rosbag2_py
+    from rclpy.serialization import deserialize_message
+    from tf2_msgs.msg import TFMessage
+
+    types = topic_types(info_topics, image_topics, imu_topic)
+    types["/tf_static"] = TFMessage
+    meta = yaml.safe_load(open(os.path.join(bag, "metadata.yaml")))["rosbag2_bagfile_information"]
+    reader = rosbag2_py.SequentialReader()
+    reader.open(rosbag2_py.StorageOptions(uri=bag, storage_id=meta["storage_identifier"]),
+                rosbag2_py.ConverterOptions("cdr", "cdr"))
+    absent = sorted(set(types) - {t.name for t in reader.get_all_topics_and_types()})
+    if absent:
+        fail("the bag %s has no %s: was the run recorded with record:=all, and with the same openvins camera "
+             "(stereo needs infra2)?", bag, ", ".join(absent))
+    reader.set_filter(rosbag2_py.StorageFilter(topics=sorted(types)))
+    first, tree, t_done = {}, {}, None
+    del types["/tf_static"]
+    while reader.has_next():
+        topic, data, t = reader.read_next()
+        if t_done is not None and t > t_done:
+            break
+        if topic == "/tf_static":
+            add_tf(tree, deserialize_message(data, TFMessage))
+        elif topic not in first:
+            first[topic] = deserialize_message(data, types[topic])
+        if t_done is None and not still_missing(types, first, tree, image_topics, imu_topic):
+            t_done = t + 500000000  # other /tf_static messages, if they come later
+    left = still_missing(types, first, tree, image_topics, imu_topic)
+    if left:
+        fail("the bag %s ends without %s", bag, ", ".join(left))
+    log("read from the bag %s: %d static transforms", bag, len(tree))
+    return found(first, tree, info_topics, image_topics, imu_topic)
+
+
 def read_live(info_topics, image_topics, imu_topic):
     """({info topic: CameraInfo}, {image topic: frame_id}, IMU frame_id, tf tree) from the live topics. Waits until it
     has the first message of each and /tf_static links each camera to the IMU"""
     import rclpy
     from rclpy.executors import ExternalShutdownException
     from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
-    from sensor_msgs.msg import CameraInfo, Image, Imu
     from tf2_msgs.msg import TFMessage
 
-    types = {t: CameraInfo for t in info_topics}
-    types.update({t: Image for t in image_topics})
-    types[imu_topic] = Imu
+    types = topic_types(info_topics, image_topics, imu_topic)
     first, tree = {}, {}
 
     def missing():
-        left = [t for t in types if t not in first] + ([] if tree else ["/tf_static"])
-        if left:
-            return left
-        imu_root = frame_pose(first[imu_topic].header.frame_id, tree)[0]
-        return ["/tf_static linking %s to %s" % (first[t].header.frame_id, first[imu_topic].header.frame_id)
-                for t in image_topics if frame_pose(first[t].header.frame_id, tree)[0] != imu_root]
+        return still_missing(types, first, tree, image_topics, imu_topic)
 
     rclpy.init(args=[])  # its own name: the launch's remappings and parameters are OpenVINS's
     node = rclpy.create_node(NAME)
@@ -141,8 +196,7 @@ def read_live(info_topics, image_topics, imu_topic):
         node.destroy_node()
         rclpy.try_shutdown()
     log("all there after %.1f s; %d static transforms", time.monotonic() - t0, len(tree))
-    return ({t: first[t] for t in info_topics}, {t: first[t].header.frame_id for t in image_topics},
-            first[imu_topic].header.frame_id, tree)
+    return found(first, tree, info_topics, image_topics, imu_topic)
 
 
 def pinhole(info):
@@ -156,7 +210,7 @@ def pinhole(info):
             "resolution": [info.width, info.height]}
 
 
-def camera_setup(camera, prefix):
+def camera_setup(camera, prefix, source):
     """(streams, cameras, extrinsics, image topics, IMU topic): each stream's pinhole camera and T_imu_cam
     (p_imu = T * p_cam) from /tf_static. Stops if the cameras differ in size or /tf_static and camera_info disagree on
     the stereo baseline"""
@@ -164,7 +218,10 @@ def camera_setup(camera, prefix):
     info_topics = ["%s/%s/camera_info" % (prefix, s) for s in streams]
     image_topics = ["%s/%s/image_rect_raw" % (prefix, s) for s in streams]
     imu_topic = prefix + "/imu"
-    infos, frames, imu_frame, tree = read_live(info_topics, image_topics, imu_topic)
+    if source == "live":
+        infos, frames, imu_frame, tree = read_live(info_topics, image_topics, imu_topic)
+    else:
+        infos, frames, imu_frame, tree = read_bag(source, info_topics, image_topics, imu_topic)
     imu_root, T_root_imu = frame_pose(imu_frame, tree)
     extrinsics = []
     for t in image_topics:
@@ -273,8 +330,8 @@ def write_openvins(a, streams, cameras, extrinsics, image_topics, imu_topic):
         fail("%s: imu0 rostopic isn't %s after writing it", imu_file, imu_topic)
 
     lines = ["%YAML:1.0 # OpenCV, which reads this, needs this first line", "",
-             "# Written by openvins_start.py from the live camera, %s; replaced at each start"
-             % time.strftime("%Y-%m-%d %H:%M:%S"),
+             "# Written by openvins_start.py from %s, %s; replaced at each start"
+             % ("the live camera" if a.source == "live" else "the bag " + a.source, time.strftime("%Y-%m-%d %H:%M:%S")),
              "# T_imu_cam: p_imu = T_imu_cam * p_cam. timeshift_cam_imu: image stamp + it = IMU clock (from %s)"
              % config_in]
     for i, (topic, cam, T) in enumerate(zip(image_topics, cameras, extrinsics)):
@@ -307,10 +364,15 @@ def main():
     ap.add_argument("--run-dir", required=True)
     ap.add_argument("--camera", required=True, choices=sorted(CAMERAS))
     ap.add_argument("--camera-prefix", required=True)
+    ap.add_argument("--source", required=True, help="live, or a bag folder recorded with record:=all")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(own)
     if not re.fullmatch(r"(/[A-Za-z_][A-Za-z0-9_]*)+", a.camera_prefix):
         fail("--camera-prefix %s: a topic namespace like /camera", a.camera_prefix)
+    if a.source != "live":
+        a.source = os.path.abspath(os.path.expanduser(a.source))
+        if not os.path.isfile(os.path.join(a.source, "metadata.yaml")):
+            fail("--source %s: live, or a bag folder with a metadata.yaml", a.source)
     a.run_dir = os.path.abspath(os.path.expanduser(a.run_dir))
     os.makedirs(a.run_dir, exist_ok=True)
 
@@ -322,7 +384,7 @@ def main():
     if not os.access(exe, os.X_OK):
         fail("%s not found or not executable", exe)
 
-    config = write_openvins(a, *camera_setup(a.camera, a.camera_prefix))
+    config = write_openvins(a, *camera_setup(a.camera, a.camera_prefix, a.source))
     cmd = [exe] + ros_args + ["--ros-args", "-p", "config_path:=" + config]
     if a.dry_run:
         log("dry run, not starting: %s", " ".join(cmd))

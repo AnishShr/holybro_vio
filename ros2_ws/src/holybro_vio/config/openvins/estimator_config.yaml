@@ -37,7 +37,9 @@ feat_rep_slam: "ANCHORED_MSCKF_INVERSE_DEPTH"
 feat_rep_aruco: "ANCHORED_MSCKF_INVERSE_DEPTH"
 
 # Zero-velocity updates. With ZUPT on, the static initialiser starts as soon as the IMU has been still for
-# init_window_time (no jerk needed), so OpenVINS initialises on the ground before take-off
+# init_window_time (no jerk needed), so OpenVINS initialises on the ground before take-off. ZUPT then holds it there;
+# poses come meanwhile only with the patch's "poses at rest" (stock OpenVINS publishes from the first motion). After the
+# first motion nothing holds it still: after landing the estimate drifts (README, Settings worth knowing)
 try_zupt: true # holybro_vio
 zupt_chi2_multipler: 0 # set to 0 for only disp-based
 zupt_max_velocity: 0.1
