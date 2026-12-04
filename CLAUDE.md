@@ -15,17 +15,17 @@ docs: `README.md`.
   (`setup_workspace.py sources sync`); the companion builds and runs (`check build`).
 - No GPU, so no learned models on board. The Wi-Fi (ESP8266 relay, ~4-5 Mbit/s, shared with QGC) carries no images.
 - **DDS between the laptop and the companion needs unicast (found 2026-12-04).** The laptop is on two networks: the lab
-  cable (`enp12s0`, 172.17.36.x, its default route; the VRPN server 192.168.1.141 is reached that way) and the
+  cable (`enp12s0`, 172.17.36.x, its default route; the VRPN server 192.168.1.163 is reached that way) and the
   `pixhawk4` Wi-Fi (`wlp0s20f3`, 192.168.4.200), plus `tailscale0`. Its multicast leaves by the cable, so with default
   settings neither computer discovers the other on domain 10 (and `ros2 multicast send/receive` on the laptop tests
   the cable, not the Wi-Fi). Fix: in every laptop shell that must see the drone, including the mocap client,
   `export ROS_DOMAIN_ID=10 ROS_STATIC_PEERS=192.168.4.2` (Jazzy). Verified: the PX4 topics and
   `/camera/infra1/camera_info` at 15 Hz reach the laptop; Humble <-> Jazzy data is fine. The companion side also needs
-  `dds.localhost_only: false`. The user adds `ROS_STATIC_PEERS` on the laptop each time; there is no companion-side
-  peer setting. Static peers reach only the companion's first ~4 DDS participants (PX4 agent, camera, ...): if
-  `vio_pose` says `camera pose held: no mocap` at the start of a mocap run, the companion's processes need the
-  laptop's address too: a Fast DDS profile with initial peers 192.168.4.200 + 239.255.0.1:9900 (proposed as a
-  `dds.peers` setting, not written).
+  `dds.localhost_only: false` (the default since 2026-12-04). The user adds `ROS_STATIC_PEERS` on the laptop each
+  time; there is no companion-side peer setting. Static peers reach only the companion's first ~4 DDS participants
+  (PX4 agent, camera, ...): if `vio_pose` says `camera pose held: no mocap` at the start of a mocap run, the
+  companion's processes need the laptop's address too: a Fast DDS profile with initial peers 192.168.4.200 +
+  239.255.0.1:9900 (proposed as a `dds.peers` setting, not written).
 
 ## Layout
 
@@ -46,7 +46,8 @@ docs: `README.md`.
   Scripts take their settings as required arguments and have `--dry-run` where they change things.
 - Calibration is static: factory `camera_info` + `/tf_static`, read at each start; td fixed (Kalibr, at the camera's
   exposure); no online extrinsics/td/intrinsics.
-- DDS: every process the launches start gets `dds.domain_id` / `dds.localhost_only` from the YAML (10, localhost).
+- DDS: every process the launches start gets `dds.domain_id` / `dds.localhost_only` from the YAML (10, false since
+  2026-12-04 so the laptop's mocap client reaches the companion; `true` keeps everything on the companion).
 - Outputs go to bags, never text files (no TUM/timing .txt): a live run records the VIO poses to
   `~/holybro_vio/data/<run>/bag` by default (`record:=poses`), `record:=all` adds the input, `record:=none` keeps
   nothing (OpenVINS's config then goes to `/tmp/holybro_vio/<run>`). Replays are viewed in rviz (`config/view.rviz`)

@@ -483,13 +483,14 @@ stamp is the mocap message's. Nothing goes on `/tf`: the GT is not part of the t
 
 **Where the mocap comes from:**
 - The topic must reach the companion on `ROS_DOMAIN_ID` 10.
-- The VRPN server (192.168.1.141) is on the lab network, not the `pixhawk4` Wi-Fi, so the client runs on the laptop:
+- The VRPN server (192.168.1.163) is on the lab network, not the `pixhawk4` Wi-Fi, so the client runs on the laptop:
   ```bash
   export ROS_DOMAIN_ID=10 ROS_STATIC_PEERS=192.168.4.2
-  ros2 launch vrpn_mocap client.launch.yaml server:=192.168.1.141 port:=3883
+  ros2 launch vrpn_mocap client.launch.yaml server:=192.168.1.163
   ```
 - `ROS_STATIC_PEERS` is needed (see "The laptop and the companion" under DDS below).
-- The companion then needs `dds: localhost_only: false` in `holybro_vio.yaml`. The launch says so when it is `true`.
+- The companion then needs `dds: localhost_only: false` in `holybro_vio.yaml` (the default). The launch says so when
+  it is `true`.
   With `false`, the laptop sees every topic: subscribe to poses only, never images.
 - **Check before arming:**
   - `[vio_pose] the mocap is there: camera pose published` means the mocap arrives.
@@ -540,16 +541,18 @@ that the `[vio_pose]` delay doesn't climb with it.
     | size | ~20 KB/s (+ ~45 KB/s with the GT at 60 Hz) | ~7 MB/s |
 - `record:=none`: only OpenVINS's config, in `/tmp/holybro_vio/<run>/openvins/`.
 
-**DDS:** every process gets `ROS_DOMAIN_ID` 10 and `ROS_LOCALHOST_ONLY` 1 (`dds` in `holybro_vio.yaml`). To look at
-the topics from another ssh shell:
+**DDS:** every process gets `ROS_DOMAIN_ID` 10 and `ROS_LOCALHOST_ONLY` 0 (`dds` in `holybro_vio.yaml`:
+`localhost_only: false`, so the mocap client on the laptop can reach the companion). To look at the topics from another
+ssh shell:
 
 ```bash
-export ROS_DOMAIN_ID=10 ROS_LOCALHOST_ONLY=1; ros2 daemon stop
+export ROS_DOMAIN_ID=10 ROS_LOCALHOST_ONLY=0; ros2 daemon stop   # 1 if you set localhost_only: true
 ros2 topic echo /ov_msckf/poseimu --once
 ```
 
-With `localhost_only: false` the laptop can see the topics. Subscribe to poses only there, never images: the pixhawk4
-relay carries ~4-5 Mbit/s, shared with QGC.
+The laptop can see the topics too. Subscribe to poses only there, never images: the pixhawk4 relay carries ~4-5
+Mbit/s, shared with QGC. DDS sends a topic over the Wi-Fi only when something there subscribes to it.
+`localhost_only: true` keeps everything on the companion (no mocap from the laptop then).
 
 **The laptop and the companion:** the laptop is on two networks, the lab cable and the `pixhawk4` Wi-Fi. Its
 multicast goes out by the cable, so with default settings the two computers don't find each other's topics. In every
@@ -558,7 +561,7 @@ laptop shell that should see the drone (and for the mocap client), give DDS the 
 ```bash
 export ROS_DOMAIN_ID=10 ROS_STATIC_PEERS=192.168.4.2
 ros2 daemon stop
-ros2 topic hz /camera/infra1/camera_info      # 15 Hz when the camera runs with localhost_only: false
+ros2 topic hz /camera/infra1/camera_info      # 15 Hz when the camera runs
 ```
 
 `ros2 multicast send/receive` on the laptop tests the cable, not the Wi-Fi, so it fails even when the topics work.

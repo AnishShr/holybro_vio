@@ -7,9 +7,9 @@
 # Set for every process these launch files start
 dds:
   domain_id: 10            # the drone's domain (PX4's uXRCE-DDS agent and px4_controller use 10)
-  localhost_only: true     # true: nothing of this goes over the Wi-Fi (the pixhawk4 relay carries ~4-5 Mbit/s and
-                           # QGC's telemetry). false: the laptop can see the topics; subscribe to poses only there
-                           # (/ov_msckf/poseimu), never images
+  localhost_only: false    # false: the laptop can see the topics and send the mocap (ground_truth:=mocap); subscribe
+                           # to poses only there (/ov_msckf/poseimu), never images. true: nothing of this goes over
+                           # the Wi-Fi (the pixhawk4 relay carries ~4-5 Mbit/s and QGC's telemetry)
 
 # realsense.launch.py: realsense2_camera_node, with these parameters (as d435i_bringup's infra_imu.yaml and the
 # companion's realsense_wifi.yaml, which ran on this companion)
