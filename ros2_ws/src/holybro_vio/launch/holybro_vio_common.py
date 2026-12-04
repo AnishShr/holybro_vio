@@ -1,12 +1,12 @@
 """What holybro_vio's launch files share: the YAML (config:=, every key required), the DDS settings for every process
-they start, the run folder, and the OpenVINS, vio_pose and bag record actions (openvins.launch.py live,
-replay.launch.py from a bag). Not a launch file."""
+they start, the run folder, and the OpenVINS, vio_pose, gt_pose (ground_truth:=mocap) and bag record actions
+(openvins.launch.py live, replay.launch.py from a bag). Not a launch file."""
 import os
 import shutil
 import time
 
 import yaml
-from ament_index_python.packages import get_package_share_directory
+from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch.actions import ExecuteProcess, LogInfo, SetEnvironmentVariable, Shutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -20,9 +20,18 @@ SCHEMA = {
     "files": {"data_dir": str, "tmp_dir": str},
     "record": {"storage": str, "max_cache_size": int},
     "replay": {"start_delay": NUMBER, "end_wait": NUMBER, "clock": NUMBER},
+    "ground_truth": {"topic": str, "mocap_topic": str, "frame": str, "xyz": list, "rpy": list, "max_age": NUMBER},
 }
+GROUND_TRUTH = ("none", "mocap")  # the ground_truth:= launch arg
 STREAMS = {"stereo": ["infra1", "infra2"], "infra1": ["infra1"]}  # openvins.camera -> the infrared streams it uses
 POSE_TOPICS = ["/tf", "/tf_static", "/ov_msckf/poseimu"]  # recorded with pose.topic (record:=poses)
+
+
+def installed(script):
+    """Raises unless the package's script is installed: a new script is installed only by a build"""
+    exe = os.path.join(get_package_prefix("holybro_vio"), "lib", "holybro_vio", script)
+    if not os.access(exe, os.X_OK):
+        raise RuntimeError("%s isn't installed: build on the companion again (README step 3)" % exe)
 
 
 def config_dir():
@@ -66,6 +75,15 @@ def load(context):
     replay = cfg["replay"]
     if replay["start_delay"] <= 0 or replay["end_wait"] < 0 or replay["clock"] <= 0:
         raise RuntimeError("%s: replay start_delay and clock must be > 0, end_wait >= 0" % path)
+    gt = cfg["ground_truth"]
+    for k in ("xyz", "rpy"):
+        if len(gt[k]) != 3 or not all(isinstance(v, NUMBER) and not isinstance(v, bool) for v in gt[k]):
+            raise RuntimeError("%s: ground_truth %s is %r, not three numbers" % (path, k, gt[k]))
+    for k in ("topic", "mocap_topic"):
+        if not gt[k].startswith("/"):
+            raise RuntimeError("%s: ground_truth %s %s: an absolute topic name" % (path, k, gt[k]))
+    if gt["max_age"] <= 0:
+        raise RuntimeError("%s: ground_truth max_age must be > 0" % path)
     return path, cfg
 
 
@@ -143,6 +161,25 @@ def vio_pose(cfg, run_dir, sim_time):
                    "--topic", pose["topic"], "--period", str(pose["period"])],
         parameters=[{"use_sim_time": sim_time}],
         output="screen", emulate_tty=True)
+
+
+def gt_pose(cfg, sim_time):
+    """gt_pose.py (ground_truth:=mocap): the mocap's pose of the drone as the camera's pose in global, placed on the
+    VIO's first camera pose. sim_time: as vio_pose's"""
+    gt = cfg["ground_truth"]
+    return Node(
+        package="holybro_vio", executable="gt_pose.py", name="gt_pose",
+        arguments=["--mocap-topic", gt["mocap_topic"], "--vio-topic", cfg["pose"]["topic"], "--topic", gt["topic"],
+                   "--frame", gt["frame"], "--xyz"] + [repr(float(v)) for v in gt["xyz"]]
+        + ["--rpy"] + [repr(float(v)) for v in gt["rpy"]]
+        + ["--max-age", str(gt["max_age"]), "--period", str(cfg["pose"]["period"])],
+        parameters=[{"use_sim_time": sim_time}],
+        output="screen", emulate_tty=True)
+
+
+def gt_topics(cfg, ground_truth):
+    """What the bag records for ground_truth:= (none: nothing): the GT camera pose and the mocap's own"""
+    return [] if ground_truth == "none" else [cfg["ground_truth"]["topic"], cfg["ground_truth"]["mocap_topic"]]
 
 
 def input_topics(cfg):

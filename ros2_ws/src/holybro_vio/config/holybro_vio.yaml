@@ -91,3 +91,23 @@ replay:
                            # must be discovered first, or its first messages are lost)
   end_wait: 3.0            # [s] after the bag has played, before the launch ends (OpenVINS finishes what it holds)
   clock: 100               # [Hz] /clock from the bag player: the bag's time, for vio_pose's delay and status period
+
+# ground_truth:=mocap (openvins.launch.py, holybro_vio.launch.py, replay.launch.py): scripts/gt_pose.py turns the
+# mocap's pose of the drone into the camera's pose (the same frame as pose.topic) and places it on the VIO's first
+# camera pose: both start at the same pose, in "global", and each moves from there. Its stamps are the mocap message's
+# (the clock of the computer running the mocap client). The bag gets both topics below
+ground_truth:
+  topic: /holybro_vio/gt_camera_pose      # nav_msgs/Odometry, as pose.topic (covariance zeros), one per mocap pose
+  mocap_topic: /vrpn_mocap/holybro_px4/pose  # geometry_msgs/PoseStamped of the drone's rigid body (vrpn_mocap). It must
+                                          # reach this computer's domain: from a mocap client on another computer
+                                          # (the laptop) only with dds.localhost_only false
+  # Where the camera sits on the rigid body: the pose of frame (in the driver's /tf_static tree) in the rigid body's
+  # frame. Not measured. The rotation: the rigid body holybro_px4 had camera_link's axes (x forward, z up) within
+  # ~1 deg in mocap_calm_1 (2026-11-10); if it was created again since, check it. A wrong rotation turns the whole GT
+  # path (gt_pose's tilt check at the start shows roll and pitch errors); a wrong xyz moves the GT by about |xyz| times
+  # the rotation since the start (10 cm and 30 deg: 5 cm)
+  frame: camera_link
+  xyz: [0.0, 0.0, 0.0]                    # [m]
+  rpy: [0.0, 0.0, 0.0]                    # [deg] roll, pitch, yaw: R = Rz(yaw) Ry(pitch) Rx(roll)
+  max_age: 0.5                            # [s] the newest mocap pose must be at most this old when the VIO's first
+                                          # pose comes, to anchor on it (the drone stands still then)

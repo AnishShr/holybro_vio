@@ -26,7 +26,7 @@ It is ported to ROS 2 and adjusted for a drone and a slow CPU.
 |---|---|
 | `holybro_vio.launch.py` | the two below, from one YAML |
 | `realsense.launch.py` | `realsense2_camera_node`: infra1 + infra2, fixed exposure 6000 us, projector off; IMU united at ~200 Hz |
-| `openvins.launch.py` | `openvins_start.py` → `run_subscribe_msckf`; `vio_pose.py`; `ros2 bag record` |
+| `openvins.launch.py` | `openvins_start.py` → `run_subscribe_msckf`; `vio_pose.py`; `gt_pose.py` (`ground_truth:=mocap`); `ros2 bag record` |
 | `replay.launch.py` | the same, fed from a recorded run's bag instead of the camera (`replay_play.py` → `ros2 bag play`) |
 
 - `openvins_start.py` waits for the camera (camera_info, images, IMU, `/tf_static`). It writes
@@ -35,6 +35,9 @@ It is ported to ROS 2 and adjusted for a drone and a slow CPU.
 - `vio_pose.py` turns OpenVINS's IMU pose into the **VIO camera pose** (`/holybro_vio/camera_pose`). It hangs the
   camera driver's static TF tree under OpenVINS's world frame `global` (`/tf` `global` → `camera_link`: one tree),
   and prints one status line per second.
+- `gt_pose.py` (only with `ground_truth:=mocap`) turns the mocap's pose of the drone into the **GT camera pose**
+  (`/holybro_vio/gt_camera_pose`). It places it on the VIO's first camera pose, so both start at the same pose (see
+  "Ground truth from mocap").
 - The bag records the VIO poses by default (`record:=poses`). `record:=all` adds the input (images, IMU) for replays
   through estimators, and `record:=none` records nothing.
 - `replay.launch.py` runs OpenVINS again on such a run, with the current settings and at any speed (see "Replay a run
@@ -48,7 +51,7 @@ It is ported to ROS 2 and adjusted for a drone and a slow CPU.
   - `launch/`
   - `config/holybro_vio.yaml`: DDS, camera, which cameras OpenVINS uses, the camera pose, files, the bag, replays
   - `config/openvins/`: OpenVINS's own tuning
-  - `config/view.rviz`: rviz view of the VIO poses (a replayed bag, or live)
+  - `config/view.rviz`: rviz view of the VIO poses and the GT (a replayed bag, or live)
   - `scripts/`
   - `patches/`
 - `ros2_ws/src/open_vins`: git submodule, rpng/open_vins v2.7 (93adc24), with `patches/openvins_drone_live.patch`
@@ -364,13 +367,14 @@ ros2 launch holybro_vio holybro_vio.launch.py                 # camera + OpenVIN
 ros2 launch holybro_vio holybro_vio.launch.py record:=all     # the bag also holds the input (images, IMU)
 ros2 launch holybro_vio holybro_vio.launch.py record:=none    # no bag, nothing kept
 ros2 launch holybro_vio holybro_vio.launch.py run:=hover_1    # the run's folder name (default: the start time)
+ros2 launch holybro_vio holybro_vio.launch.py ground_truth:=mocap   # + the GT from mocap (below)
 ```
 
 Or in two terminals, so OpenVINS can be restarted without restarting the camera:
 
 ```bash
 ros2 launch holybro_vio realsense.launch.py
-ros2 launch holybro_vio openvins.launch.py [record:=all|none]
+ros2 launch holybro_vio openvins.launch.py [record:=all|none] [ground_truth:=mocap]
 ```
 
 All three take `config:=` (default `holybro_vio.yaml`): a file name in the package's `config/`, or a path. A run name
@@ -436,6 +440,74 @@ global                                  OpenVINS's world (z up, origin = the IMU
   ros2 run tf2_ros tf2_echo global camera_imu_optical_frame    # prints transforms: linked; Ctrl-C
   ```
 
+### Ground truth from mocap (`ground_truth:=mocap`)
+
+```bash
+ros2 launch holybro_vio holybro_vio.launch.py ground_truth:=mocap record:=all run:=mocap_hover_1
+```
+
+`gt_pose.py` turns the mocap's pose of the drone into the camera's pose, in the VIO's frame, starting from the same
+pose as the VIO:
+
+1. The mocap gives the rigid body's pose in the mocap's world (`ground_truth.mocap_topic`, default
+   `/vrpn_mocap/holybro_px4/pose`, geometry_msgs/PoseStamped from vrpn_mocap). It starts wherever the drone stands.
+2. `gt_pose.py` moves it to the camera: from the rigid body to `camera_link` with `ground_truth.frame`, `xyz` and
+   `rpy` in `holybro_vio.yaml`, then down the driver's `/tf_static` to `camera_infra1_optical_frame`.
+3. When the VIO's first camera pose comes, it takes the newest mocap pose and places the mocap's camera exactly on
+   the VIO camera (position and orientation). The drone stands still then: OpenVINS only initialises when it does.
+4. From then on, every mocap pose is published as the **GT camera pose** `/holybro_vio/gt_camera_pose`, in `global`.
+   Both started at the same pose, and each moves from there.
+
+The VIO camera pose starts within ~1 cm of `global`'s origin, but not with zero angles: the camera's frame is an
+optical one (z forward, x right, y down), and `global` is z up. In `hover_1` the first pose was roll -91°, pitch -1°,
+yaw -90°. So the GT starts at the VIO's first pose, not at (0, 0, 0, 0, 0, 0). In `global`, z is up for both, which
+keeps heights readable. A plot that wants both from zero can take each one's first pose off.
+
+**Topic** `/holybro_vio/gt_camera_pose` (nav_msgs/Odometry, `ground_truth.topic`): one per mocap pose (~240 Hz). It
+has the same frames as `/holybro_vio/camera_pose`: `global` and `camera_infra1_optical_frame`. The covariance and the
+twist are zeros. The stamp is the mocap message's. Nothing goes on `/tf`: the GT is not part of the tree. With a
+bag, the GT and the mocap's own pose are recorded.
+
+**Where the mocap comes from:**
+- The topic must reach the companion on `ROS_DOMAIN_ID` 10.
+- The VRPN server (192.168.1.141) is on the lab network, not the `pixhawk4` Wi-Fi, so the client runs on the laptop:
+  ```bash
+  ROS_DOMAIN_ID=10 ros2 launch vrpn_mocap client.launch.yaml server:=192.168.1.141 port:=3883
+  ```
+- The companion then needs `dds: localhost_only: false` in `holybro_vio.yaml`. The launch says so when it is `true`.
+  With `false`, the laptop sees every topic: subscribe to poses only, never images.
+- If nothing arrives, `gt_pose` says so once a second. Check the laptop's firewall: the VRPN server connects back to
+  the client, and the companion's DDS discovery has to reach the laptop
+  (`sudo ufw allow from 192.168.1.141`, `sudo ufw allow from 192.168.4.2`).
+
+**Clocks:** the GT's stamps are from the computer running the mocap client: the laptop's clock, if vrpn_mocap runs
+there. vrpn_mocap stamps when it receives a pose, unless `use_vrpn_timestamps` is set.
+- In `mocap_calm_1` the laptop's clock was ~116 ms off the companion's, drifting ~2 ms/min.
+- This doesn't change the anchoring (the drone is still then) or the path in rviz.
+- It does shift the GT against the VIO in a plot over time: take the offset out there. Or use when the bag received
+  each message, which is on the companion's clock but includes the Wi-Fi's delay.
+
+**Where the camera sits on the rigid body** (`ground_truth: frame, xyz, rpy`) is not measured.
+- Now: `camera_link` at the rigid body's origin, with its axes. In `mocap_calm_1` (2026-11-10) the rigid body
+  `holybro_px4` had `camera_link`'s axes (x forward, z up) within ~1°. If it has been created again since, check.
+- A wrong rotation turns the whole GT path. A wrong `xyz` moves the GT by about |xyz| times the rotation since the
+  start (10 cm and 30° of yaw: 5 cm).
+- At the anchor, `gt_pose` prints a tilt check: the angle between the mocap's z and OpenVINS's gravity, seen from the
+  camera. If the mocap's world is z up (vrpn_mocap here is), it should be a few degrees at most. More means `rpy`'s
+  roll or pitch is wrong. Yaw and `xyz` it can't check.
+
+**Status line**, once a second:
+
+```
+[gt_pose] mocap 240 Hz, GT camera at (0.10, -0.02, 0.84) m, VIO - GT 0.04 m (largest 0.07)
+```
+
+`VIO - GT` is the newest VIO pose minus the newest GT pose, when the VIO pose arrives. It is rough: the VIO's delay
+(~50 ms) times the speed comes in.
+
+**CPU:** `gt_pose.py` handles each mocap pose in Python, ~240 per second on the Atom. This hasn't been measured. Check
+that the `[vio_pose]` delay doesn't climb with it.
+
 **Files** (no text outputs; everything the run produces is in its bag):
 - `record:=poses` (default) or `all`, in `~/holybro_vio/data/<run>/`:
   - `holybro_vio.yaml` (the settings used)
@@ -446,7 +518,8 @@ global                                  OpenVINS's world (z up, origin = the IMU
     |---|---|---|
     | `/holybro_vio/camera_pose`, `/tf`, `/ov_msckf/poseimu`, `/tf_static` | yes | yes |
     | `/camera/infra1/image_rect_raw` + `camera_info`, the same for infra2, `/camera/imu` | | yes |
-    | size | ~20 KB/s | ~7 MB/s |
+    | `/holybro_vio/gt_camera_pose`, `/vrpn_mocap/holybro_px4/pose` (with `ground_truth:=mocap`) | yes | yes |
+    | size | ~20 KB/s (+ ~200 KB/s with the mocap at 240 Hz) | ~7 MB/s |
 - `record:=none`: only OpenVINS's config, in `/tmp/holybro_vio/<run>/openvins/`.
 
 **DDS:** every process gets `ROS_DOMAIN_ID` 10 and `ROS_LOCALHOST_ONLY` 1 (`dds` in `holybro_vio.yaml`). To look at
@@ -480,6 +553,8 @@ ros2 bag play ~/holybro_vio/data/handheld_1/bag      # add -r 4 to play 4x faste
   camera looks, red = its right, green = down). It keeps them all until the display is reset (Displays panel, Reset
   button at the bottom), e.g. before playing the bag again.
 - **Camera:** the current camera pose (`camera_infra1_optical_frame` on `/tf`), as bigger axes.
+- **GT trail** (runs with `ground_truth:=mocap`): the GT camera poses, kept the same way, as yellow arrows along the
+  camera's x (its right). Where VIO and GT agree, they lie on the camera trail's red axes.
 - **TF** (off; tick it in the Displays panel): the whole tree, every frame under `global`. The camera's frames are
   only a few cm apart, so their names overlap.
 - The same view works live, on the companion's screen or on the laptop with `localhost_only: false`.
@@ -503,7 +578,8 @@ while reader.has_next():
 ```
 
 `t_received` minus the stamp is the delay behind the camera, pose by pose; gaps between stamps of more than one image
-period (1/15 s) are images OpenVINS dropped or skipped.
+period (1/15 s) are images OpenVINS dropped or skipped. The GT (`/holybro_vio/gt_camera_pose`, runs with
+`ground_truth:=mocap`) reads the same way; its stamps are on the mocap client's clock ("Ground truth from mocap").
 
 **If a bag wasn't closed** (the power went before Ctrl-C), `metadata.yaml` is missing and `ros2 bag play` refuses it.
 Rebuild it on the laptop after copying the run back: `ros2 bag reindex -s sqlite3 ~/holybro_vio/data/<run>/bag`. The
@@ -527,7 +603,12 @@ ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1        
 ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 rate:=0.5     # half speed
 ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 run:=hover_1_noise10  # its own name
 ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 record:=none     # keep nothing
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/mocap_hover_1 ground_truth:=mocap
 ```
+
+`ground_truth:=mocap` replays the run's mocap pose too, and `gt_pose` places it on the replay's first VIO pose, as in
+a live run. The run must have been recorded with `ground_truth:=mocap` (and `record:=all`); the launch refuses a bag
+without the mocap's topic.
 
 **What happens:**
 1. `openvins_start` reads the camera's calibration from the bag itself, writes the replay's `openvins/` from the
@@ -539,10 +620,10 @@ ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 record:
    time (15 if OpenVINS keeps up), and `delay` is in the bag's time (the real delay times the rate).
 4. When the bag has played, the launch ends `replay.end_wait` s later, and the replay's bag is closed.
 
-**The replay's bag** has the same topics as a live run's (`record:=poses`), plus `/ov_msckf/points_msckf` and
-`/ov_msckf/points_slam`: the features each update used. Their count per image shows whether OpenVINS's camera updates
-are working. OpenVINS publishes them only when something subscribes, so recording them costs some CPU. `record:=none`
-keeps nothing (OpenVINS's config goes to `/tmp/holybro_vio/<run>`).
+**The replay's bag** has the same topics as a live run's (`record:=poses`, with the GT's if `ground_truth:=mocap`),
+plus `/ov_msckf/points_msckf` and `/ov_msckf/points_slam`: the features each update used. Their count per image shows
+whether OpenVINS's camera updates are working. OpenVINS publishes them only when something subscribes, so recording
+them costs some CPU. `record:=none` keeps nothing (OpenVINS's config goes to `/tmp/holybro_vio/<run>`).
 
 **What the rate changes, and what it doesn't:** OpenVINS uses the images' and IMU's own stamps, so with enough CPU
 the estimate is the same at any rate. The rate only changes how much CPU time each image gets. If a replay at
@@ -654,7 +735,8 @@ Live, and replayed on the companion at `rate:=0.5` (plots in `data/hover_1_repla
   - Only ~2 MSCKF features per image in flight, with either noise setting. The cause is unknown, and it doesn't
     seem to hurt.
   - No ground truth: the estimate's hover height and landing spot (0.2 m from take-off) are unchecked. The PX4 log
-    or mocap would settle them.
+    or mocap would settle them. `ground_truth:=mocap` (2026-12-04) records the mocap's camera pose with the run; not
+    flown yet.
   - The x10 noise is tested in replays at half speed only. Next: a replay at `rate:=1.0`, then a flight with
     `record:=all`.
 

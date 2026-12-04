@@ -2,7 +2,9 @@
 #   rviz2 -d ~/holybro_vio/ros2_ws/src/holybro_vio/config/view.rviz
 # Fixed frame "global" (OpenVINS's world: z up, origin where it initialised). "Camera trail" keeps every camera pose
 # 5 cm or 0.1 rad apart as small axes (blue = where the camera looks); "Camera" is the current pose of the left
-# infrared camera's frame on /tf; "TF" the whole tree (global -> camera_link -> the driver's static frames).
+# infrared camera's frame on /tf; "TF" the whole tree (global -> camera_link -> the driver's static frames). "GT trail"
+# (ground_truth:=mocap) keeps the mocap's camera poses the same way, as yellow arrows along the camera's x (its right):
+# on the camera trail's red axes where the two agree.
 Panels:
   - Class: rviz_common/Displays
     Name: Displays
@@ -41,6 +43,29 @@ Visualization Manager:
         Value: false
       Topic:
         Value: /holybro_vio/camera_pose
+        Depth: 100
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Value: true
+    - Class: rviz_default_plugins/Odometry
+      Name: GT trail
+      Enabled: true
+      Keep: 0
+      Position Tolerance: 0.05
+      Angle Tolerance: 0.1
+      Shape:
+        Value: Arrow
+        Color: 255; 220; 0
+        Alpha: 1
+        Shaft Length: 0.1
+        Shaft Radius: 0.008
+        Head Length: 0.03
+        Head Radius: 0.02
+      Covariance:
+        Value: false
+      Topic:
+        Value: /holybro_vio/gt_camera_pose
         Depth: 100
         Durability Policy: Volatile
         History Policy: Keep Last

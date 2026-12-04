@@ -8,8 +8,8 @@ camera driver: a replay must run without it). Started by launch/replay.launch.py
                  [--ros-args ...]
 
 --bag       the recorded run's bag folder (record:=all)
---topics    what to play: the camera topics OpenVINS uses and /tf_static (not the run's own outputs: the replay makes
-            new ones)
+--topics    what to play: the camera topics OpenVINS uses and /tf_static (+ the mocap's with ground_truth:=mocap; not
+            the run's own outputs: the replay makes new ones)
 --wait-for  topics that must have a subscriber before the bag plays
 --rate      playback rate (0.5: half speed, OpenVINS gets twice the time per image)
 --clock     /clock rate [Hz]: the bag's time, for vio_pose's delay
@@ -47,8 +47,8 @@ def wait_for_subscribers(topics, wait_for):
             rclpy.spin_once(node, timeout_sec=0.1)
             busy = [t for t in topics if t != "/tf_static" and node.count_publishers(t) > 0]
             if busy:
-                fail("%s already published by something else (the camera driver?): stop it, a replay plays the "
-                     "camera's topics from the bag", ", ".join(busy))
+                fail("%s already published by something else (the camera driver, a mocap client?): stop it, a replay "
+                     "plays these topics from the bag", ", ".join(busy))
             left = [t for t in wait_for if node.count_subscribers(t) == 0]
             if not left and time.monotonic() - t0 > 1.0:  # 1 s: time to discover a driver that is running
                 break

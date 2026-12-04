@@ -6,6 +6,7 @@ on the ground, still, motors off:
   ros2 launch holybro_vio holybro_vio.launch.py record:=all           # the bag also holds the input (images, IMU)
   ros2 launch holybro_vio holybro_vio.launch.py record:=none          # no bag, nothing kept
   ros2 launch holybro_vio holybro_vio.launch.py run:=hover_1 config:=other.yaml
+  ros2 launch holybro_vio holybro_vio.launch.py ground_truth:=mocap   # + the mocap's camera pose (README)
 
 The arguments are openvins.launch.py's (ros2 launch holybro_vio holybro_vio.launch.py -s lists them). If OpenVINS ends,
 the launch ends, the camera with it; to restart only OpenVINS, run the two launch files separately.
@@ -23,6 +24,7 @@ ARGS = [
     ("config", "holybro_vio.yaml", "the settings: a file name in holybro_vio's config folder, or a path"),
     ("run", "", "the run's name (its folder); empty: the start time"),
     ("record", "poses", "poses: a bag of the VIO poses in <files.data_dir>/<run>/bag | all: also the input | none"),
+    ("ground_truth", "none", "none | mocap: the mocap's camera pose, started at the VIO's first pose, also in the bag"),
 ]
 
 

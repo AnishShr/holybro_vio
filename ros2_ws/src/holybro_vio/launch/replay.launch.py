@@ -4,6 +4,7 @@ companion, with the camera driver NOT running:
   ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1             # as fast as it was recorded
   ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 rate:=0.5   # half speed: twice the CPU time
   ros2 launch holybro_vio replay.launch.py bag:=... run:=hover_1_noise10 record:=none
+  ros2 launch holybro_vio replay.launch.py bag:=... ground_truth:=mocap  # a run recorded with ground_truth:=mocap
 
 bag:= is the recorded run's folder or its bag/ folder. The replay is a run of its own: <data_dir>/<run> (default
 <recorded run>_replay_<start time>) holds the YAML used, openvins/ (written from config/openvins/ now, so edits there
@@ -18,16 +19,20 @@ What runs:
                                 later (OpenVINS finishes the images it holds)
   vio_pose                      as live; its clock is /clock (the bag's time): its delay is in the bag's time
                                 (real delay x rate), its Hz per second of the bag's time (15 if OpenVINS keeps up)
+  gt_pose                       with ground_truth:=mocap: as live, from the recorded run's mocap topic (played with
+                                the camera's), placed on the replay's first VIO pose. The run must have been
+                                recorded with ground_truth:=mocap
   bag_record                    unless record:=none: the poses as a live run's bag (pose.topic, /tf, /tf_static,
-                                /ov_msckf/poseimu), and /ov_msckf/points_msckf and points_slam: the features of each
-                                update (OpenVINS publishes them only when something subscribes)
+                                /ov_msckf/poseimu; + the GT and the mocap's pose with ground_truth:=mocap), and
+                                /ov_msckf/points_msckf and points_slam: the features of each update (OpenVINS
+                                publishes them only when something subscribes)
 OpenVINS uses the images' and IMU's own stamps, so the estimate doesn't depend on the rate; only how much CPU time it
 gets per image does (images dropped with max_camera_queue, the IMU queue).
 """
 import os
 import sys
 
-from ament_index_python.packages import get_package_prefix
+import yaml
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction, RegisterEventHandler, Shutdown, TimerAction
 from launch.event_handlers import OnProcessExit
@@ -44,6 +49,8 @@ ARGS = [
     ("record", "poses", "poses: a bag of the replay's poses and feature clouds in <files.data_dir>/<run>/bag | none: "
                         "no bag, nothing kept"),
     ("rate", "1.0", "playback rate: 1.0 as recorded, 0.5 half speed"),
+    ("ground_truth", "none", "none | mocap: the recorded mocap pose as the GT camera pose, started at the replay's "
+                             "first VIO pose (the run must have it: recorded with ground_truth:=mocap)"),
 ]
 RECORD = ("poses", "none")
 FEATURE_TOPICS = ["/ov_msckf/points_msckf", "/ov_msckf/points_slam"]
@@ -62,10 +69,22 @@ def source_bag(context):
     return bag, name
 
 
+def bag_topics(bag):
+    """The topics a bag holds, from its metadata.yaml"""
+    with open(os.path.join(bag, "metadata.yaml")) as f:
+        info = yaml.safe_load(f)["rosbag2_bagfile_information"]
+    return {t["topic_metadata"]["name"] for t in info["topics_with_message_count"] if t["message_count"] > 0}
+
+
 def setup(context):
     path, cfg = common.load(context)
     bag, recorded = source_bag(context)
     record = common.choice(context, "record", RECORD)
+    ground_truth = common.choice(context, "ground_truth", common.GROUND_TRUTH)
+    mocap_topic = cfg["ground_truth"]["mocap_topic"]
+    if ground_truth == "mocap" and mocap_topic not in bag_topics(bag):
+        raise RuntimeError("ground_truth:=mocap: the bag %s has no %s (ground_truth.mocap_topic): was the run "
+                           "recorded with ground_truth:=mocap?" % (bag, mocap_topic))
     try:
         rate = float(LaunchConfiguration("rate").perform(context))
     except ValueError:
@@ -73,31 +92,37 @@ def setup(context):
     if rate <= 0:
         raise RuntimeError("rate:=%s: a number > 0" % LaunchConfiguration("rate").perform(context))
     keep = record != "none"
-    player_exe = os.path.join(get_package_prefix("holybro_vio"), "lib", "holybro_vio", "replay_play.py")
-    if not os.access(player_exe, os.X_OK):  # before anything starts: a new script is installed only by a build
-        raise RuntimeError("%s isn't installed: build on the companion again (README step 3)" % player_exe)
+    common.installed("replay_play.py")  # before anything starts
+    if ground_truth == "mocap":
+        common.installed("gt_pose.py")
     # run_folder refuses a kept run whose bag exists, so the recorded run itself can't be the replay's
     run_dir, bag_dir = common.run_folder(context, cfg, path, keep, "%s_replay_%s" % (recorded, common.start_time()))
 
     replay = cfg["replay"]
     camera_topics = common.input_topics(cfg)
     images_imu = [t for t in camera_topics if not t.endswith("camera_info")]
+    played = camera_topics + ["/tf_static"] + ([mocap_topic] if ground_truth == "mocap" else [])
     player = Node(
         package="holybro_vio", executable="replay_play.py", name="replay_play",
-        arguments=["--bag", bag, "--topics"] + camera_topics + ["/tf_static", "--wait-for"] + images_imu
+        arguments=["--bag", bag, "--topics"] + played + ["--wait-for"] + images_imu
         + ["--rate", repr(rate), "--clock", str(replay["clock"]), "--delay", str(replay["start_delay"])],
         output="screen", emulate_tty=True)
 
-    actions = common.dds(cfg, "replay") + [LogInfo(msg="[replay] %s at %gx -> run %s, record %s, camera %s (%s)" % (
-        bag, rate, run_dir, record, common.camera_prefix(cfg), cfg["openvins"]["camera"]))]
+    actions = common.dds(cfg, "replay") + [LogInfo(msg="[replay] %s at %gx -> run %s, record %s, camera %s (%s), "
+                                                       "ground truth %s" % (bag, rate, run_dir, record,
+                                                                            common.camera_prefix(cfg),
+                                                                            cfg["openvins"]["camera"], ground_truth))]
     actions.append(common.openvins(cfg, run_dir, bag))
     actions.append(common.vio_pose(cfg, run_dir, sim_time=True))
+    if ground_truth == "mocap":
+        actions.append(common.gt_pose(cfg, sim_time=True))
     actions.append(player)
     actions.append(RegisterEventHandler(OnProcessExit(target_action=player, on_exit=[
         LogInfo(msg="[replay] the player has ended; the launch ends in %g s" % replay["end_wait"]),
         TimerAction(period=float(replay["end_wait"]), actions=[Shutdown(reason="the replay has ended")])])))
     if keep:
-        actions.append(common.bag_record(cfg, bag_dir, [cfg["pose"]["topic"]] + common.POSE_TOPICS + FEATURE_TOPICS))
+        actions.append(common.bag_record(cfg, bag_dir, [cfg["pose"]["topic"]] + common.POSE_TOPICS + FEATURE_TOPICS
+                                         + common.gt_topics(cfg, ground_truth)))
     return actions
 
 

@@ -1,9 +1,10 @@
 # CLAUDE.md
 
 OpenVINS v2.7 live on board the Holybro PX4 Vision Autonomy Development Kit: its companion computer runs the front
-RealSense D435i's driver, OpenVINS (KLT + MSCKF, CPU only), the VIO camera pose with a status line, and a bag of the
-poses (of the input too with `record:=all`). `replay.launch.py` runs OpenVINS again on such a recorded run instead of
-the camera. User-facing docs: `README.md`.
+RealSense D435i's driver, OpenVINS (KLT + MSCKF, CPU only), the VIO camera pose with a status line, optionally the
+mocap's camera pose as ground truth (`ground_truth:=mocap`), and a bag of the poses (of the input too with
+`record:=all`). `replay.launch.py` runs OpenVINS again on such a recorded run instead of the camera. User-facing
+docs: `README.md`.
 
 ## Platform
 
@@ -40,6 +41,12 @@ the camera. User-facing docs: `README.md`.
   or a plotter reading the bag.
 - The CPU is the constraint: keep per-image work in Python out of the loop (vio_pose.py handles poses only), and
   measure on the companion before raising rates or feature counts.
+- Ground truth (`ground_truth:=mocap`, scripts/gt_pose.py): the mocap's rigid-body pose turned into the camera's pose
+  and placed on the VIO's first camera pose, full pose (the user: GT and VIO start from the same pose, then each moves
+  from there). It stays in `global` (z up), on its own topic, not on /tf. Where the camera sits on the rigid body is
+  static YAML (`ground_truth: frame, xyz, rpy`), not measured yet. Its stamps are the mocap client's clock (the laptop
+  over the Wi-Fi, so `dds.localhost_only: false`). The bag records the GT and the raw mocap; replays re-anchor the
+  raw mocap on the replay's VIO.
 - Changing behaviour means updating `README.md` in the same change.
 
 ## What the runs have shown (README "Results so far")
