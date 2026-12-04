@@ -41,12 +41,15 @@ docs: `README.md`.
   or a plotter reading the bag.
 - The CPU is the constraint: keep per-image work in Python out of the loop (vio_pose.py handles poses only), and
   measure on the companion before raising rates or feature counts.
-- Ground truth (`ground_truth:=mocap`, scripts/gt_pose.py): the mocap's rigid-body pose turned into the camera's pose
+- Ground truth (`ground_truth:=mocap`, scripts/gt_pose.py): OpenVINS runs regardless, but vio_pose.py publishes the
+  camera pose (+ its /tf) only while the mocap is there (newest at most `ground_truth.max_age` old, the whole run; the
+  user: "camera poses should not be published unless GT mocap is there"); poseimu isn't held. The mocap's rigid-body
+  pose is turned into the camera's pose
   and placed on the VIO's first camera pose, full pose (the user: GT and VIO start from the same pose, then each moves
   from there). It stays in `global` (z up), on its own topic, not on /tf. Where the camera sits on the rigid body is
   static YAML (`ground_truth: frame, xyz, rpy`), not measured yet. Its stamps are the mocap client's clock (the laptop
-  over the Wi-Fi, so `dds.localhost_only: false`). The bag records the GT and the raw mocap; replays re-anchor the
-  raw mocap on the replay's VIO.
+  over the Wi-Fi, so `dds.localhost_only: false`). The bag records the GT (at most `max_rate`, 60 Hz; the
+  user wants light bags); the raw mocap only with `record:=all`, which replays need to re-anchor it.
 - Changing behaviour means updating `README.md` in the same change.
 
 ## What the runs have shown (README "Results so far")

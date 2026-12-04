@@ -446,6 +446,15 @@ global                                  OpenVINS's world (z up, origin = the IMU
 ros2 launch holybro_vio holybro_vio.launch.py ground_truth:=mocap record:=all run:=mocap_hover_1
 ```
 
+**No GT, no camera pose.** OpenVINS starts, initialises and runs as without the GT. But `vio_pose` publishes the VIO
+camera pose (`/holybro_vio/camera_pose` and its `/tf`) only while the mocap is there: its newest pose at most
+`ground_truth.max_age` (0.5 s) old. This holds for the whole run, not only at the start.
+- Without the mocap, the poses are held: not published, not in the bag. `vio_pose` says when that starts and stops,
+  and its status line counts them: `...; NOT PUBLISHED: 15 (no mocap on /vrpn_mocap/holybro_px4/pose for 2.4 s)`.
+- So every camera pose in the bag has the mocap next to it. The GT is anchored on the first published one.
+- OpenVINS's own `/ov_msckf/poseimu` is not held: OpenVINS publishes it, and the bag records it, mocap or not.
+- `vio_pose` only notes when each mocap message arrives, without reading it (the topic comes at ~240 Hz).
+
 `gt_pose.py` turns the mocap's pose of the drone into the camera's pose, in the VIO's frame, starting from the same
 pose as the VIO:
 
@@ -455,18 +464,22 @@ pose as the VIO:
    `rpy` in `holybro_vio.yaml`, then down the driver's `/tf_static` to `camera_infra1_optical_frame`.
 3. When the VIO's first camera pose comes, it takes the newest mocap pose and places the mocap's camera exactly on
    the VIO camera (position and orientation). The drone stands still then: OpenVINS only initialises when it does.
-4. From then on, every mocap pose is published as the **GT camera pose** `/holybro_vio/gt_camera_pose`, in `global`.
-   Both started at the same pose, and each moves from there.
+4. From then on, the mocap poses are published as the **GT camera pose** `/holybro_vio/gt_camera_pose`, in
+   `global`, at most `ground_truth.max_rate` per second (60). Both started at the same pose, and each moves from there.
 
 The VIO camera pose starts within ~1 cm of `global`'s origin, but not with zero angles: the camera's frame is an
 optical one (z forward, x right, y down), and `global` is z up. In `hover_1` the first pose was roll -91°, pitch -1°,
 yaw -90°. So the GT starts at the VIO's first pose, not at (0, 0, 0, 0, 0, 0). In `global`, z is up for both, which
 keeps heights readable. A plot that wants both from zero can take each one's first pose off.
 
-**Topic** `/holybro_vio/gt_camera_pose` (nav_msgs/Odometry, `ground_truth.topic`): one per mocap pose (~240 Hz). It
-has the same frames as `/holybro_vio/camera_pose`: `global` and `camera_infra1_optical_frame`. The covariance and the
-twist are zeros. The stamp is the mocap message's. Nothing goes on `/tf`: the GT is not part of the tree. With a
-bag, the GT and the mocap's own pose are recorded.
+**Topic** `/holybro_vio/gt_camera_pose` (nav_msgs/Odometry, `ground_truth.topic`). It has the same frames as
+`/holybro_vio/camera_pose`: `global` and `camera_infra1_optical_frame`. The covariance and the twist are zeros. The
+stamp is the mocap message's. Nothing goes on `/tf`: the GT is not part of the tree.
+- **Rate:** the mocap comes at ~240 Hz; the GT is published at most `ground_truth.max_rate` (60) times per second,
+  the first mocap pose in each 1/60 s. Each GT message is 740 bytes, so it adds ~45 KB/s to the bag at 60 Hz (~180 at
+  240), next to ~18 KB/s for the VIO's poses.
+- **In the bag:** the GT always. The mocap's own pose (`/vrpn_mocap/holybro_px4/pose`) only with `record:=all`, which
+  a replay with `ground_truth:=mocap` needs to place it again.
 
 **Where the mocap comes from:**
 - The topic must reach the companion on `ROS_DOMAIN_ID` 10.
@@ -476,8 +489,8 @@ bag, the GT and the mocap's own pose are recorded.
   ```
 - The companion then needs `dds: localhost_only: false` in `holybro_vio.yaml`. The launch says so when it is `true`.
   With `false`, the laptop sees every topic: subscribe to poses only, never images.
-- If nothing arrives, `gt_pose` says so once a second. Check the laptop's firewall: the VRPN server connects back to
-  the client, and the companion's DDS discovery has to reach the laptop
+- If nothing arrives, no camera pose is published, and `vio_pose` and `gt_pose` say so. Check the laptop's
+  firewall: the VRPN server connects back to the client, and the companion's DDS discovery has to reach the laptop
   (`sudo ufw allow from 192.168.1.141`, `sudo ufw allow from 192.168.4.2`).
 
 **Clocks:** the GT's stamps are from the computer running the mocap client: the laptop's clock, if vrpn_mocap runs
@@ -499,7 +512,7 @@ there. vrpn_mocap stamps when it receives a pose, unless `use_vrpn_timestamps` i
 **Status line**, once a second:
 
 ```
-[gt_pose] mocap 240 Hz, GT camera at (0.10, -0.02, 0.84) m, VIO - GT 0.04 m (largest 0.07)
+[gt_pose] mocap 240 Hz, GT 60 Hz, GT camera at (0.10, -0.02, 0.84) m, VIO - GT 0.04 m (largest 0.07)
 ```
 
 `VIO - GT` is the newest VIO pose minus the newest GT pose, when the VIO pose arrives. It is rough: the VIO's delay
@@ -518,8 +531,9 @@ that the `[vio_pose]` delay doesn't climb with it.
     |---|---|---|
     | `/holybro_vio/camera_pose`, `/tf`, `/ov_msckf/poseimu`, `/tf_static` | yes | yes |
     | `/camera/infra1/image_rect_raw` + `camera_info`, the same for infra2, `/camera/imu` | | yes |
-    | `/holybro_vio/gt_camera_pose`, `/vrpn_mocap/holybro_px4/pose` (with `ground_truth:=mocap`) | yes | yes |
-    | size | ~20 KB/s (+ ~200 KB/s with the mocap at 240 Hz) | ~7 MB/s |
+    | `/holybro_vio/gt_camera_pose` (with `ground_truth:=mocap`) | yes | yes |
+    | `/vrpn_mocap/holybro_px4/pose` (with `ground_truth:=mocap`) | | yes |
+    | size | ~20 KB/s (+ ~45 KB/s with the GT at 60 Hz) | ~7 MB/s |
 - `record:=none`: only OpenVINS's config, in `/tmp/holybro_vio/<run>/openvins/`.
 
 **DDS:** every process gets `ROS_DOMAIN_ID` 10 and `ROS_LOCALHOST_ONLY` 1 (`dds` in `holybro_vio.yaml`). To look at

@@ -28,11 +28,20 @@ and one line per period on the launch's screen, readable over ssh without rviz:
   std       the position's standard deviation from the filter's covariance [m]
   travelled path length since initialisation [m]
 
-Before the first pose it says what OpenVINS waits for. Writes no files. Started by launch/openvins.launch.py and
-launch/replay.launch.py.
+Before the first pose it says what OpenVINS waits for.
+
+No GT, no camera pose (--mocap-topic, ground_truth:=mocap): the topic and /tf are published only while the mocap is
+there, i.e. its newest pose came at most --mocap-max-age s ago (on the node's clock). OpenVINS runs regardless, and
+the status line goes on; it says when poses are held and how many:
+
+  [vio_pose] 15.0 Hz, ..., 3.2 m travelled; NOT PUBLISHED: 15 (no mocap on /vrpn_mocap/holybro_px4/pose for 2.4 s)
+
+The mocap is subscribed raw (not deserialised): only its arrival counts, ~240 per second. Writes no files. Started by
+launch/openvins.launch.py and launch/replay.launch.py.
 
   vio_pose.py --imu-pose-topic /ov_msckf/poseimu --imucam PATH --camera-info-topic /camera/infra1/camera_info
-              --topic /holybro_vio/camera_pose --period 1.0 [--ros-args ...]
+              --topic /holybro_vio/camera_pose --period 1.0 --mocap-topic none|TOPIC --mocap-max-age 0.5
+              [--ros-args ...]
 """
 import argparse
 import math
@@ -44,7 +53,7 @@ import time
 import numpy as np
 import rclpy
 import yaml
-from geometry_msgs.msg import PoseWithCovarianceStamped, TransformStamped
+from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, TransformStamped
 from nav_msgs.msg import Odometry
 from rclpy.executors import ExternalShutdownException
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
@@ -124,6 +133,7 @@ class Pose:
         self.count, self.max_delay, self.last, self.last_pos = 0, 0.0, None, None
         self.travelled, self.t_start, self.t_last_msg = 0.0, time.monotonic(), None
         self.warned_no_frame = self.warned_no_tf = False
+        self.t_mocap, self.held, self.holding = None, 0, False  # the newest mocap's arrival; poses held this period
         self.pub = node.create_publisher(Odometry, a.topic, QoSProfile(depth=10))
         self.pub_tf = node.create_publisher(TFMessage, "/tf", QoSProfile(depth=100))
         # best effort hears reliable publishers too; one message is all this needs
@@ -132,6 +142,11 @@ class Pose:
         node.create_subscription(TFMessage, "/tf_static", self.on_tf_static, QoSProfile(
             depth=100, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         node.create_subscription(PoseWithCovarianceStamped, a.imu_pose_topic, self.on_pose, QoSProfile(depth=50))
+        if a.mocap_topic != "none":  # raw: only the arrival counts, no deserialising at the mocap's rate
+            node.create_subscription(PoseStamped, a.mocap_topic, self.on_mocap,
+                                     QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT), raw=True)
+            say("the camera pose is published only while the mocap is there (%s, newest at most %g s old)",
+                a.mocap_topic, a.mocap_max_age)
         node.create_timer(a.period, self.report)
         say("%s -> %s and /tf (global -> the root of the camera's static tree), cam0's extrinsics from %s",
             a.imu_pose_topic, a.topic, a.imucam)
@@ -139,6 +154,18 @@ class Pose:
     def now(self):
         """The node's clock [s]: this computer's, or /clock with use_sim_time (a replay: the bag's time)"""
         return self.node.get_clock().now().nanoseconds * 1e-9
+
+    def on_mocap(self, _raw):
+        self.t_mocap = self.now()
+
+    def mocap_missing(self):
+        """None if the mocap is there (or not asked for), else why not"""
+        if self.a.mocap_topic == "none":
+            return None
+        if self.t_mocap is None:
+            return "no mocap on %s yet" % self.a.mocap_topic
+        age = self.now() - self.t_mocap
+        return None if age <= self.a.mocap_max_age else "no mocap on %s for %.1f s" % (self.a.mocap_topic, age)
 
     def on_info(self, msg):
         if self.cam_frame is None:
@@ -193,8 +220,15 @@ class Pose:
         o.position.x, o.position.y, o.position.z = (float(v) for v in p_gc)
         o.orientation.x, o.orientation.y, o.orientation.z, o.orientation.w = (float(v) for v in q_gc)
         odom.pose.covariance = [float(v) for v in P.flatten()]
-        self.pub.publish(odom)
-        self.publish_tf(msg.header, R_gi @ self.R_ic, p_gc)
+        missing = self.mocap_missing()
+        if missing is None:
+            self.pub.publish(odom)
+            self.publish_tf(msg.header, R_gi @ self.R_ic, p_gc)
+        else:
+            self.held += 1
+        if (missing is not None) != self.holding:
+            self.holding = missing is not None
+            say("camera pose held: %s" % missing if self.holding else "the mocap is there: camera pose published")
 
         if self.last_pos is not None:
             self.travelled += float(np.linalg.norm(p_gc - self.last_pos))
@@ -241,10 +275,12 @@ class Pose:
         stamp = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
         p = m.pose.pose.position
         std = math.sqrt(max(0.0, float(np.trace(self.last_cov[:3, :3]))))
-        say("%.1f Hz, delay %.0f ms (max %.0f), camera at (%.2f, %.2f, %.2f) m, std %.2f m, %.1f m travelled",
+        held = "; NOT PUBLISHED: %d (%s)" % (self.held, self.mocap_missing() or "the mocap is back") if self.held \
+            else ""
+        say("%.1f Hz, delay %.0f ms (max %.0f), camera at (%.2f, %.2f, %.2f) m, std %.2f m, %.1f m travelled%s",
             self.count / self.a.period, 1000 * (self.now() - stamp), 1000 * self.max_delay, p.x, p.y, p.z, std,
-            self.travelled)
-        self.count, self.max_delay = 0, 0.0
+            self.travelled, held)
+        self.count, self.max_delay, self.held = 0, 0.0, 0
 
 
 def main():
@@ -254,9 +290,12 @@ def main():
     ap.add_argument("--camera-info-topic", required=True, help="cam0's camera_info (its frame)")
     ap.add_argument("--topic", required=True, help="the camera's pose (Odometry) to publish")
     ap.add_argument("--period", required=True, type=float, help="status line period [s]")
+    ap.add_argument("--mocap-topic", required=True, help="none, or the mocap's pose: publish only while it comes")
+    ap.add_argument("--mocap-max-age", required=True, type=float, help="the mocap is there while its newest pose is "
+                    "at most this old [s]")
     a = ap.parse_args(remove_ros_args(sys.argv)[1:])
-    if a.period <= 0:
-        sys.exit("%s: --period must be > 0" % NAME)
+    if a.period <= 0 or a.mocap_max_age <= 0:
+        sys.exit("%s: --period and --mocap-max-age must be > 0" % NAME)
     a.imucam = os.path.abspath(os.path.expanduser(a.imucam))
     rclpy.init(args=sys.argv)
     node = rclpy.create_node(NAME)

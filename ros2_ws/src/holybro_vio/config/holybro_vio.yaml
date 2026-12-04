@@ -95,12 +95,15 @@ replay:
 # ground_truth:=mocap (openvins.launch.py, holybro_vio.launch.py, replay.launch.py): scripts/gt_pose.py turns the
 # mocap's pose of the drone into the camera's pose (the same frame as pose.topic) and places it on the VIO's first
 # camera pose: both start at the same pose, in "global", and each moves from there. Its stamps are the mocap message's
-# (the clock of the computer running the mocap client). The bag gets both topics below
+# (the clock of the computer running the mocap client). The bag gets topic; with record:=all also mocap_topic (a
+# replay with ground_truth:=mocap places it again)
 ground_truth:
-  topic: /holybro_vio/gt_camera_pose      # nav_msgs/Odometry, as pose.topic (covariance zeros), one per mocap pose
+  topic: /holybro_vio/gt_camera_pose      # nav_msgs/Odometry, as pose.topic (covariance zeros)
   mocap_topic: /vrpn_mocap/holybro_px4/pose  # geometry_msgs/PoseStamped of the drone's rigid body (vrpn_mocap). It must
                                           # reach this computer's domain: from a mocap client on another computer
                                           # (the laptop) only with dds.localhost_only false
+  max_rate: 60                            # [Hz] topic at most this often (the mocap comes at ~240 Hz): 740 bytes each,
+                                          # so ~45 KB/s in the bag at 60 Hz, ~180 KB/s at 240 (the VIO's poses: ~18)
   # Where the camera sits on the rigid body: the pose of frame (in the driver's /tf_static tree) in the rigid body's
   # frame. Not measured. The rotation: the rigid body holybro_px4 had camera_link's axes (x forward, z up) within
   # ~1 deg in mocap_calm_1 (2026-11-10); if it was created again since, check it. A wrong rotation turns the whole GT
@@ -109,5 +112,6 @@ ground_truth:
   frame: camera_link
   xyz: [0.0, 0.0, 0.0]                    # [m]
   rpy: [0.0, 0.0, 0.0]                    # [deg] roll, pitch, yaw: R = Rz(yaw) Ry(pitch) Rx(roll)
-  max_age: 0.5                            # [s] the newest mocap pose must be at most this old when the VIO's first
-                                          # pose comes, to anchor on it (the drone stands still then)
+  max_age: 0.5                            # [s] the mocap is "there" while its newest pose is at most this old:
+                                          # vio_pose.py publishes the camera pose only then (no GT, no camera pose),
+                                          # and gt_pose.py anchors on the VIO's first pose only then

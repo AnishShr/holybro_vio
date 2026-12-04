@@ -10,11 +10,12 @@ vrpn_mocap's /vrpn_mocap/<body>/pose). The camera's pose in that world is T_w_c 
 At the VIO's first camera pose T_g_c0 (--vio-topic, vio_pose.py's Odometry in "global"), with the newest mocap pose
 received then (at most --max-age s old: the drone stands still while OpenVINS initialises), the anchor is
   T_g_w = T_g_c0 * T_w_c0^-1,
-and every mocap pose after that is published as the camera's pose in global, T_g_c = T_g_w * T_w_c:
+and the mocap poses after that are published as the camera's pose in global, T_g_c = T_g_w * T_w_c, at most
+--max-rate per second (the first in each 1/max-rate s of the mocap's stamps; the mocap comes at ~240 Hz):
 
   --topic   nav_msgs/Odometry, as the VIO's: frame "global" (the VIO message's), child_frame_id the VIO's camera
             frame, stamp = the mocap message's (the clock of the computer running the mocap client), covariance and
-            twist zeros. One per mocap pose received after the anchor
+            twist zeros
 
 Nothing on /tf (the GT is not part of the tree). The mocap's world needs no particular orientation for this; if it is
 z up, the tilt check at the anchor (the angle between the mocap's z and OpenVINS's gravity, seen from the camera)
@@ -22,7 +23,7 @@ tests --rpy's roll and pitch: a few degrees at most. Yaw and --xyz it can't test
 
 One line per period on the launch's screen:
 
-  [gt_pose] mocap 240 Hz, GT camera at (0.10, -0.02, 0.84) m, VIO - GT 0.04 m (largest 0.07)
+  [gt_pose] mocap 240 Hz, GT 60 Hz, GT camera at (0.10, -0.02, 0.84) m, VIO - GT 0.04 m (largest 0.07)
 
   VIO - GT  the newest VIO pose minus the newest GT pose when the VIO pose arrives (rough: the VIO's delay, ~50 ms,
             times the speed comes in)
@@ -30,7 +31,7 @@ One line per period on the launch's screen:
 Writes no files. Started by launch/openvins.launch.py and launch/replay.launch.py with ground_truth:=mocap.
 
   gt_pose.py --mocap-topic T --vio-topic /holybro_vio/camera_pose --topic /holybro_vio/gt_camera_pose
-             --frame camera_link --xyz X Y Z --rpy R P Y --max-age 0.5 --period 1.0 [--ros-args ...]
+             --max-rate 60 --frame camera_link --xyz X Y Z --rpy R P Y --max-age 0.5 --period 1.0 [--ros-args ...]
 """
 import argparse
 import math
@@ -98,6 +99,7 @@ class GroundTruth:
         self.first_vio = None  # the first VIO pose's stamp
         self.gt_pos = None  # the newest GT camera position
         self.count, self.diff, self.max_diff, self.t_start = 0, None, 0.0, time.monotonic()
+        self.published, self.last_slot = 0, None  # GT poses this period; the 1/max_rate slot of the last one
         self.warned = set()
         self.pub = node.create_publisher(Odometry, a.topic, QoSProfile(depth=50))
         # best effort hears reliable publishers too (vrpn_mocap publishes best effort by default)
@@ -149,6 +151,10 @@ class GroundTruth:
         self.count += 1
         if self.T_g_w is None:
             return
+        slot = int(math.floor(stamp_s(msg.header.stamp) * self.a.max_rate))
+        if slot == self.last_slot:
+            return
+        self.last_slot = slot
         T = self.T_g_w @ T_w_b @ self.T_b_c
         q = rot_to_quat(T[:3, :3])
         odom = Odometry()
@@ -158,6 +164,7 @@ class GroundTruth:
         o.orientation.x, o.orientation.y, o.orientation.z, o.orientation.w = (float(v) for v in q)
         self.pub.publish(odom)
         self.gt_pos = T[:3, 3]
+        self.published += 1
 
     def on_vio(self, msg):
         T_g_c = pose_matrix(msg.pose.pose)
@@ -200,8 +207,8 @@ class GroundTruth:
                 stamp - self.first_vio)
 
     def report(self):
-        rate = self.count / self.a.period
-        self.count = 0
+        rate, gt_rate = self.count / self.a.period, self.published / self.a.period
+        self.count = self.published = 0
         if self.latest is None:
             say("no mocap on %s yet (%.0f s): is the mocap client running, on this ROS_DOMAIN_ID? From another "
                 "computer it needs dds.localhost_only false", self.a.mocap_topic, time.monotonic() - self.t_start)
@@ -214,7 +221,7 @@ class GroundTruth:
             return
         diff = "no VIO pose since the anchor" if self.diff is None else \
             "VIO - GT %.2f m (largest %.2f)" % (self.diff, self.max_diff)
-        say("mocap %.0f Hz, GT camera at (%.2f, %.2f, %.2f) m, %s", rate, *self.gt_pos, diff)
+        say("mocap %.0f Hz, GT %.0f Hz, GT camera at (%.2f, %.2f, %.2f) m, %s", rate, gt_rate, *self.gt_pos, diff)
         self.max_diff = 0.0 if self.diff is None else self.diff
 
 
@@ -223,14 +230,15 @@ def main():
     ap.add_argument("--mocap-topic", required=True, help="the rigid body's pose (geometry_msgs/PoseStamped)")
     ap.add_argument("--vio-topic", required=True, help="the VIO camera pose (Odometry, vio_pose.py's)")
     ap.add_argument("--topic", required=True, help="the GT camera pose (Odometry) to publish")
+    ap.add_argument("--max-rate", required=True, type=float, help="GT poses per second at most [Hz]")
     ap.add_argument("--frame", required=True, help="the camera frame --xyz/--rpy place in the rigid body")
     ap.add_argument("--xyz", required=True, type=float, nargs=3, help="that frame's origin in the rigid body [m]")
     ap.add_argument("--rpy", required=True, type=float, nargs=3, help="its roll, pitch, yaw in the rigid body [deg]")
     ap.add_argument("--max-age", required=True, type=float, help="oldest mocap pose to anchor with [s]")
     ap.add_argument("--period", required=True, type=float, help="status line period [s]")
     a = ap.parse_args(remove_ros_args(sys.argv)[1:])
-    if a.period <= 0 or a.max_age <= 0:
-        sys.exit("%s: --period and --max-age must be > 0" % NAME)
+    if a.period <= 0 or a.max_age <= 0 or a.max_rate <= 0:
+        sys.exit("%s: --period, --max-age and --max-rate must be > 0" % NAME)
     rclpy.init(args=sys.argv)
     node = rclpy.create_node(NAME)
     GroundTruth(node, a)

@@ -19,12 +19,14 @@ What runs:
                                 launch.
   vio_pose                      the camera's pose from OpenVINS's IMU pose (pose.topic, Odometry), /tf global ->
                                 camera_link (the driver's static tree hangs under global: one tree), and one status
-                                line per second: rate, delay behind the camera, position, uncertainty
+                                line per second: rate, delay behind the camera, position, uncertainty. With
+                                ground_truth:=mocap only while the mocap is there: no GT, no camera pose (OpenVINS
+                                runs anyway)
   gt_pose                       with ground_truth:=mocap: scripts/gt_pose.py, the mocap's pose of the drone
                                 (ground_truth.mocap_topic) as the camera's pose in global, placed on the VIO's first
                                 camera pose (ground_truth.topic), and one status line per second
   bag_record                    unless record:=none: ros2 bag of the poses (+ the input with record:=all; + the GT
-                                and the mocap's own pose with ground_truth:=mocap)
+                                with ground_truth:=mocap, and with record:=all the mocap's own pose too, for replays)
 Topics: pose.topic (default /holybro_vio/camera_pose: the left infrared camera's pose in OpenVINS's world frame
 "global"), /tf (global -> camera_link), /ov_msckf/poseimu (OpenVINS's IMU pose, one per image), ...
 Files: run_dir = <data_dir>/<run> unless record:=none: the YAML used, openvins/ (OpenVINS's config), bag/. With
@@ -63,7 +65,7 @@ def setup(context):
                                                          "%s" % (run_dir, record, common.camera_prefix(cfg),
                                                                  cfg["openvins"]["camera"], ground_truth))]
     actions.append(common.openvins(cfg, run_dir, "live"))
-    actions.append(common.vio_pose(cfg, run_dir, sim_time=False))
+    actions.append(common.vio_pose(cfg, run_dir, False, ground_truth))
     if ground_truth == "mocap":
         actions.append(common.gt_pose(cfg, sim_time=False))
         if cfg["dds"]["localhost_only"]:
@@ -71,7 +73,7 @@ def setup(context):
                                        "from a mocap client on another computer it needs localhost_only false"
                                        % cfg["ground_truth"]["mocap_topic"]))
     if keep:
-        topics = [cfg["pose"]["topic"]] + common.POSE_TOPICS + common.gt_topics(cfg, ground_truth)
+        topics = [cfg["pose"]["topic"]] + common.POSE_TOPICS + common.gt_topics(cfg, ground_truth, record == "all")
         if record == "all":
             topics += common.input_topics(cfg)
         actions.append(common.bag_record(cfg, bag_dir, topics))

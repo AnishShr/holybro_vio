@@ -20,7 +20,8 @@ SCHEMA = {
     "files": {"data_dir": str, "tmp_dir": str},
     "record": {"storage": str, "max_cache_size": int},
     "replay": {"start_delay": NUMBER, "end_wait": NUMBER, "clock": NUMBER},
-    "ground_truth": {"topic": str, "mocap_topic": str, "frame": str, "xyz": list, "rpy": list, "max_age": NUMBER},
+    "ground_truth": {"topic": str, "mocap_topic": str, "max_rate": NUMBER, "frame": str, "xyz": list, "rpy": list,
+                     "max_age": NUMBER},
 }
 GROUND_TRUTH = ("none", "mocap")  # the ground_truth:= launch arg
 STREAMS = {"stereo": ["infra1", "infra2"], "infra1": ["infra1"]}  # openvins.camera -> the infrared streams it uses
@@ -82,8 +83,8 @@ def load(context):
     for k in ("topic", "mocap_topic"):
         if not gt[k].startswith("/"):
             raise RuntimeError("%s: ground_truth %s %s: an absolute topic name" % (path, k, gt[k]))
-    if gt["max_age"] <= 0:
-        raise RuntimeError("%s: ground_truth max_age must be > 0" % path)
+    if gt["max_age"] <= 0 or gt["max_rate"] <= 0:
+        raise RuntimeError("%s: ground_truth max_age and max_rate must be > 0" % path)
     return path, cfg
 
 
@@ -149,16 +150,19 @@ def openvins(cfg, run_dir, source):
         output="screen", emulate_tty=True, on_exit=Shutdown(reason="OpenVINS has ended"))
 
 
-def vio_pose(cfg, run_dir, sim_time):
+def vio_pose(cfg, run_dir, sim_time, ground_truth):
     """vio_pose.py: the camera pose, /tf global -> camera_link, the status line. sim_time: its clock (for the delay)
-    is /clock (a replay's bag player) instead of this computer's"""
-    pose = cfg["pose"]
+    is /clock (a replay's bag player) instead of this computer's. ground_truth mocap: it publishes the camera pose only
+    while the mocap is there (a pose at most ground_truth.max_age old)"""
+    pose, gt = cfg["pose"], cfg["ground_truth"]
     return Node(
         package="holybro_vio", executable="vio_pose.py", name="vio_pose",
         arguments=["--imu-pose-topic", "/ov_msckf/poseimu",
                    "--imucam", os.path.join(run_dir, "openvins", "kalibr_imucam_chain.yaml"),
                    "--camera-info-topic", camera_prefix(cfg) + "/infra1/camera_info",  # cam0 is infra1, stereo or not
-                   "--topic", pose["topic"], "--period", str(pose["period"])],
+                   "--topic", pose["topic"], "--period", str(pose["period"]),
+                   "--mocap-topic", gt["mocap_topic"] if ground_truth == "mocap" else "none",
+                   "--mocap-max-age", str(gt["max_age"])],
         parameters=[{"use_sim_time": sim_time}],
         output="screen", emulate_tty=True)
 
@@ -170,16 +174,20 @@ def gt_pose(cfg, sim_time):
     return Node(
         package="holybro_vio", executable="gt_pose.py", name="gt_pose",
         arguments=["--mocap-topic", gt["mocap_topic"], "--vio-topic", cfg["pose"]["topic"], "--topic", gt["topic"],
-                   "--frame", gt["frame"], "--xyz"] + [repr(float(v)) for v in gt["xyz"]]
+                   "--max-rate", str(gt["max_rate"]), "--frame", gt["frame"],
+                   "--xyz"] + [repr(float(v)) for v in gt["xyz"]]
         + ["--rpy"] + [repr(float(v)) for v in gt["rpy"]]
         + ["--max-age", str(gt["max_age"]), "--period", str(cfg["pose"]["period"])],
         parameters=[{"use_sim_time": sim_time}],
         output="screen", emulate_tty=True)
 
 
-def gt_topics(cfg, ground_truth):
-    """What the bag records for ground_truth:= (none: nothing): the GT camera pose and the mocap's own"""
-    return [] if ground_truth == "none" else [cfg["ground_truth"]["topic"], cfg["ground_truth"]["mocap_topic"]]
+def gt_topics(cfg, ground_truth, raw):
+    """What the bag records for ground_truth:= (none: nothing): the GT camera pose; raw: also the mocap's own pose
+    (record:=all, so that a replay can place it again)"""
+    if ground_truth == "none":
+        return []
+    return [cfg["ground_truth"]["topic"]] + ([cfg["ground_truth"]["mocap_topic"]] if raw else [])
 
 
 def input_topics(cfg):

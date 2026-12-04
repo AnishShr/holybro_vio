@@ -21,9 +21,9 @@ What runs:
                                 (real delay x rate), its Hz per second of the bag's time (15 if OpenVINS keeps up)
   gt_pose                       with ground_truth:=mocap: as live, from the recorded run's mocap topic (played with
                                 the camera's), placed on the replay's first VIO pose. The run must have been
-                                recorded with ground_truth:=mocap
+                                recorded with ground_truth:=mocap and record:=all (only that keeps the mocap's pose)
   bag_record                    unless record:=none: the poses as a live run's bag (pose.topic, /tf, /tf_static,
-                                /ov_msckf/poseimu; + the GT and the mocap's pose with ground_truth:=mocap), and
+                                /ov_msckf/poseimu; + the GT with ground_truth:=mocap), and
                                 /ov_msckf/points_msckf and points_slam: the features of each update (OpenVINS
                                 publishes them only when something subscribes)
 OpenVINS uses the images' and IMU's own stamps, so the estimate doesn't depend on the rate; only how much CPU time it
@@ -50,7 +50,7 @@ ARGS = [
                         "no bag, nothing kept"),
     ("rate", "1.0", "playback rate: 1.0 as recorded, 0.5 half speed"),
     ("ground_truth", "none", "none | mocap: the recorded mocap pose as the GT camera pose, started at the replay's "
-                             "first VIO pose (the run must have it: recorded with ground_truth:=mocap)"),
+                             "first VIO pose (the run must have it: recorded with ground_truth:=mocap record:=all)"),
 ]
 RECORD = ("poses", "none")
 FEATURE_TOPICS = ["/ov_msckf/points_msckf", "/ov_msckf/points_slam"]
@@ -84,7 +84,7 @@ def setup(context):
     mocap_topic = cfg["ground_truth"]["mocap_topic"]
     if ground_truth == "mocap" and mocap_topic not in bag_topics(bag):
         raise RuntimeError("ground_truth:=mocap: the bag %s has no %s (ground_truth.mocap_topic): was the run "
-                           "recorded with ground_truth:=mocap?" % (bag, mocap_topic))
+                           "recorded with ground_truth:=mocap record:=all?" % (bag, mocap_topic))
     try:
         rate = float(LaunchConfiguration("rate").perform(context))
     except ValueError:
@@ -113,7 +113,7 @@ def setup(context):
                                                                             common.camera_prefix(cfg),
                                                                             cfg["openvins"]["camera"], ground_truth))]
     actions.append(common.openvins(cfg, run_dir, bag))
-    actions.append(common.vio_pose(cfg, run_dir, sim_time=True))
+    actions.append(common.vio_pose(cfg, run_dir, True, ground_truth))
     if ground_truth == "mocap":
         actions.append(common.gt_pose(cfg, sim_time=True))
     actions.append(player)
@@ -122,7 +122,7 @@ def setup(context):
         TimerAction(period=float(replay["end_wait"]), actions=[Shutdown(reason="the replay has ended")])])))
     if keep:
         actions.append(common.bag_record(cfg, bag_dir, [cfg["pose"]["topic"]] + common.POSE_TOPICS + FEATURE_TOPICS
-                                         + common.gt_topics(cfg, ground_truth)))
+                                         + common.gt_topics(cfg, ground_truth, raw=False)))
     return actions
 
 
