@@ -485,13 +485,17 @@ stamp is the mocap message's. Nothing goes on `/tf`: the GT is not part of the t
 - The topic must reach the companion on `ROS_DOMAIN_ID` 10.
 - The VRPN server (192.168.1.141) is on the lab network, not the `pixhawk4` Wi-Fi, so the client runs on the laptop:
   ```bash
-  ROS_DOMAIN_ID=10 ros2 launch vrpn_mocap client.launch.yaml server:=192.168.1.141 port:=3883
+  export ROS_DOMAIN_ID=10 ROS_STATIC_PEERS=192.168.4.2
+  ros2 launch vrpn_mocap client.launch.yaml server:=192.168.1.141 port:=3883
   ```
+- `ROS_STATIC_PEERS` is needed (see "The laptop and the companion" under DDS below).
 - The companion then needs `dds: localhost_only: false` in `holybro_vio.yaml`. The launch says so when it is `true`.
   With `false`, the laptop sees every topic: subscribe to poses only, never images.
-- If nothing arrives, no camera pose is published, and `vio_pose` and `gt_pose` say so. Check the laptop's
-  firewall: the VRPN server connects back to the client, and the companion's DDS discovery has to reach the laptop
-  (`sudo ufw allow from 192.168.1.141`, `sudo ufw allow from 192.168.4.2`).
+- **Check before arming:**
+  - `[vio_pose] the mocap is there: camera pose published` means the mocap arrives.
+  - `[vio_pose] camera pose held: no mocap on ... yet` means it doesn't reach the companion's processes.
+  - The laptop's peer address reaches only the companion's first few DDS processes. If the mocap doesn't arrive, the
+    companion's processes need the laptop's address too (not built yet).
 
 **Clocks:** the GT's stamps are from the computer running the mocap client: the laptop's clock, if vrpn_mocap runs
 there. vrpn_mocap stamps when it receives a pose, unless `use_vrpn_timestamps` is set.
@@ -547,6 +551,18 @@ ros2 topic echo /ov_msckf/poseimu --once
 With `localhost_only: false` the laptop can see the topics. Subscribe to poses only there, never images: the pixhawk4
 relay carries ~4-5 Mbit/s, shared with QGC.
 
+**The laptop and the companion:** the laptop is on two networks, the lab cable and the `pixhawk4` Wi-Fi. Its
+multicast goes out by the cable, so with default settings the two computers don't find each other's topics. In every
+laptop shell that should see the drone (and for the mocap client), give DDS the companion's address:
+
+```bash
+export ROS_DOMAIN_ID=10 ROS_STATIC_PEERS=192.168.4.2
+ros2 daemon stop
+ros2 topic hz /camera/infra1/camera_info      # 15 Hz when the camera runs with localhost_only: false
+```
+
+`ros2 multicast send/receive` on the laptop tests the cable, not the Wi-Fi, so it fails even when the topics work.
+
 ## Replay and view a run (laptop)
 
 Copy the run back first (step 7). The bags are plain ROS 2 bags (Humble, sqlite3), which the laptop's ROS 2 (Jazzy)
@@ -571,7 +587,8 @@ ros2 bag play ~/holybro_vio/data/handheld_1/bag      # add -r 4 to play 4x faste
   camera's x (its right). Where VIO and GT agree, they lie on the camera trail's red axes.
 - **TF** (off; tick it in the Displays panel): the whole tree, every frame under `global`. The camera's frames are
   only a few cm apart, so their names overlap.
-- The same view works live, on the companion's screen or on the laptop with `localhost_only: false`.
+- The same view works live, on the companion's screen or on the laptop with `localhost_only: false` (and
+  `ROS_STATIC_PEERS=192.168.4.2` on the laptop, see "DDS" under Run).
 
 **In a plotter of your own**, read `/holybro_vio/camera_pose` straight from the bag with `rosbag2_py`:
 

@@ -14,6 +14,18 @@ docs: `README.md`.
 - Laptop: edits this repository, prepares the sources and rsyncs them to `~/holybro_vio` on the companion
   (`setup_workspace.py sources sync`); the companion builds and runs (`check build`).
 - No GPU, so no learned models on board. The Wi-Fi (ESP8266 relay, ~4-5 Mbit/s, shared with QGC) carries no images.
+- **DDS between the laptop and the companion needs unicast (found 2026-12-04).** The laptop is on two networks: the lab
+  cable (`enp12s0`, 172.17.36.x, its default route; the VRPN server 192.168.1.141 is reached that way) and the
+  `pixhawk4` Wi-Fi (`wlp0s20f3`, 192.168.4.200), plus `tailscale0`. Its multicast leaves by the cable, so with default
+  settings neither computer discovers the other on domain 10 (and `ros2 multicast send/receive` on the laptop tests
+  the cable, not the Wi-Fi). Fix: in every laptop shell that must see the drone, including the mocap client,
+  `export ROS_DOMAIN_ID=10 ROS_STATIC_PEERS=192.168.4.2` (Jazzy). Verified: the PX4 topics and
+  `/camera/infra1/camera_info` at 15 Hz reach the laptop; Humble <-> Jazzy data is fine. The companion side also needs
+  `dds.localhost_only: false`. The user adds `ROS_STATIC_PEERS` on the laptop each time; there is no companion-side
+  peer setting. Static peers reach only the companion's first ~4 DDS participants (PX4 agent, camera, ...): if
+  `vio_pose` says `camera pose held: no mocap` at the start of a mocap run, the companion's processes need the
+  laptop's address too: a Fast DDS profile with initial peers 192.168.4.200 + 239.255.0.1:9900 (proposed as a
+  `dds.peers` setting, not written).
 
 ## Layout
 
@@ -48,8 +60,9 @@ docs: `README.md`.
   and placed on the VIO's first camera pose, full pose (the user: GT and VIO start from the same pose, then each moves
   from there). It stays in `global` (z up), on its own topic, not on /tf. Where the camera sits on the rigid body is
   static YAML (`ground_truth: frame, xyz, rpy`), not measured yet. Its stamps are the mocap client's clock (the laptop
-  over the Wi-Fi, so `dds.localhost_only: false`). The bag records the GT (at most `max_rate`, 60 Hz; the
-  user wants light bags); the raw mocap only with `record:=all`, which replays need to re-anchor it.
+  over the Wi-Fi, so `dds.localhost_only: false` and `ROS_STATIC_PEERS`, see Platform). The bag records the GT (at
+  most `max_rate`, 60 Hz; the user wants light bags); the raw mocap only with `record:=all`, which replays need to
+  re-anchor it.
 - Changing behaviour means updating `README.md` in the same change.
 
 ## What the runs have shown (README "Results so far")
