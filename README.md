@@ -213,7 +213,7 @@ ros2 launch holybro_vio realsense.launch.py
 
 ```bash
 source ~/holybro_vio/ros2_ws/install/setup.bash
-export ROS_DOMAIN_ID=10 ROS_LOCALHOST_ONLY=1     # the launch files' settings (dds in holybro_vio.yaml)
+export ROS_DOMAIN_ID=10 ROS_LOCALHOST_ONLY=0     # the launch files' settings (dds in holybro_vio.yaml)
 ros2 daemon stop                                 # a daemon started with other settings sees nothing
 ros2 topic hz /camera/imu                        # about 200; Ctrl-C after a few lines
 ros2 topic hz /camera/infra1/camera_info         # about 15: one per image; Ctrl-C
