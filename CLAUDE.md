@@ -18,16 +18,23 @@ docs: `README.md`.
   cable (`enp12s0`, 172.17.36.x, its default route; the VRPN server 192.168.1.163 is reached that way) and the
   `pixhawk4` Wi-Fi (`wlp0s20f3`, 192.168.4.200), plus `tailscale0`. Its multicast leaves by the cable, so with default
   settings neither computer discovers the other on domain 10 (and `ros2 multicast send/receive` on the laptop tests
-  the cable, not the Wi-Fi). Fix: in every laptop shell that must see the drone, including the mocap client (Jazzy,
-  `ros2 launch vrpn_mocap client.launch.yaml server:=192.168.1.163`), `export ROS_DOMAIN_ID=10
+  the cable, not the Wi-Fi). Fix: in every laptop shell that must see the drone `export ROS_DOMAIN_ID=10
   FASTRTPS_DEFAULT_PROFILES_FILE=~/holybro_vio/ros2_ws/src/holybro_vio/config/fastdds_laptop.xml`, no
-  `ROS_STATIC_PEERS`/`ROS_LOCALHOST_ONLY`. The profile = initial peers 192.168.4.2 + 239.255.0.1:9900 with
+  `ROS_STATIC_PEERS`/`ROS_LOCALHOST_ONLY`; the mocap client's launch (`tools/mocap_laptop.launch.py`) sets this
+  itself. The profile = initial peers 192.168.4.2 + 239.255.0.1:9900 with
   `maxInitialPeersRange` 30. `ROS_STATIC_PEERS=192.168.4.2` only reaches the companion's first 4 DDS participants:
   it showed the PX4 topics and `/camera/infra1/camera_info` on the laptop, but on 2026-12-07 the companion's
   `ros2 topic list` didn't see the laptop's mocap with it; with the profile it did. The companion side needs only
   `dds.localhost_only: false` (the default since 2026-12-04); no companion-side peer setting. Humble <-> Jazzy data is
   fine; the companion's one-off `sequence size exceeds remaining buffer` is the Gid size (24 vs 16 bytes) in
   `ros_discovery_info`, harmless.
+- **The mocap client is `ros2 launch ~/holybro_vio/tools/mocap_laptop.launch.py`** (laptop, Jazzy; settings
+  `tools/mocap_laptop.yaml`): vrpn_mocap (update_freq 1000) publishes raw under `/vrpn_mocap_raw/` on the laptop only,
+  `topic_tools throttle` forwards the drone's rigid body to `ground_truth.mocap_topic` at <= 60 Hz, the only mocap
+  topic crossing the Wi-Fi; the profile has `non_blocking_send`. Why (2026-12-07): with the client publishing 240 Hz
+  straight over the congested Wi-Fi, the GT was stamped ~94 ms late on average (after chrony): 11 GT samples jump
+  2-9 cm within 0.3-17 ms right after 0.1-0.5 s GT gaps = a backlog read and stamped late, most likely the client
+  blocked in sending. Not verified on a flight yet: the plot's offset should be ~0.
 - **Clocks synced since 2026-12-07:** chrony on both; the laptop serves NTP on the Wi-Fi (`/etc/chrony/conf.d/
   pixhawk4.conf`: allow 192.168.4.0/24, local stratum 10), the companion follows it (`/etc/chrony/sources.d/
   laptop.sources`: server 192.168.4.200 iburst minpoll 0 maxpoll 4); 0.2 ms after the first sync. Before: 0.12 s
@@ -39,8 +46,10 @@ docs: `README.md`.
 - `ros2_ws/src/open_vins`: **git submodule**, rpng/open_vins v2.7 (93adc24); only ov_core, ov_init, ov_msckf are
   built and synced.
 - `setup.yaml` + `setup_workspace.py`: `sources | sync` (laptop), `check | build` (companion), `--dry-run`.
-- `tools/`: laptop-side scripts, not part of the package (Jazzy): `plot_vio_gt.py <run> <out.png>`, the top view of
-  the VIO and GT camera paths (the user's own plot; legend GT / OpenVINS, nothing else).
+- `tools/`: laptop-side, not part of the package (Jazzy): `mocap_laptop.launch.py` + `mocap_laptop.yaml` (the mocap
+  client, see Platform); `plot_vio_gt.py <run> <out.png>`, the top view of the VIO and GT camera paths, legend GT /
+  OpenVINS, and above it (the user asked for these, 2026-12-07): RMSE, max error (as anchored, GT at VIO stamp +
+  offset), GT - VIO time offset (speed correlation), OpenVINS's mean rate (/ov_msckf/poseimu). Nothing else.
 - `data/` (runs and bags on the companion) is not in git.
 
 ## Conventions

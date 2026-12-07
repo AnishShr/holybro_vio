@@ -36,8 +36,8 @@ the status line goes on; it says when poses are held and how many:
 
   [vio_pose] 15.0 Hz, ..., 3.2 m travelled; NOT PUBLISHED: 15 (no mocap on /vrpn_mocap/holybro_px4/pose for 2.4 s)
 
-The mocap is subscribed raw (not deserialised): only its arrival counts, ~240 per second. Writes no files. Started by
-launch/openvins.launch.py and launch/replay.launch.py.
+The mocap is subscribed raw (not deserialised): only its arrival counts (<= 60 per second from the laptop's launch).
+Writes no files. Started by launch/openvins.launch.py and launch/replay.launch.py.
 
   vio_pose.py --imu-pose-topic /ov_msckf/poseimu --imucam PATH --camera-info-topic /camera/infra1/camera_info
               --topic /holybro_vio/camera_pose --period 1.0 --mocap-topic none|TOPIC --mocap-max-age 0.5

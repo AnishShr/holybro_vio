@@ -453,7 +453,7 @@ camera pose (`/holybro_vio/camera_pose` and its `/tf`) only while the mocap is t
   and its status line counts them: `...; NOT PUBLISHED: 15 (no mocap on /vrpn_mocap/holybro_px4/pose for 2.4 s)`.
 - So every camera pose in the bag has the mocap next to it. The GT is anchored on the first published one.
 - OpenVINS's own `/ov_msckf/poseimu` is not held: OpenVINS publishes it, and the bag records it, mocap or not.
-- `vio_pose` only notes when each mocap message arrives, without reading it (the topic comes at ~240 Hz).
+- `vio_pose` only notes when each mocap message arrives, without reading it.
 
 `gt_pose.py` turns the mocap's pose of the drone into the camera's pose, in the VIO's frame, starting from the same
 pose as the VIO:
@@ -475,24 +475,35 @@ keeps heights readable. A plot that wants both from zero can take each one's fir
 **Topic** `/holybro_vio/gt_camera_pose` (nav_msgs/Odometry, `ground_truth.topic`). It has the same frames as
 `/holybro_vio/camera_pose`: `global` and `camera_infra1_optical_frame`. The covariance and the twist are zeros. The
 stamp is the mocap message's. Nothing goes on `/tf`: the GT is not part of the tree.
-- **Rate:** the mocap comes at ~240 Hz; the GT is published at most `ground_truth.max_rate` (60) times per second,
-  the first mocap pose in each 1/60 s. Each GT message is 740 bytes, so it adds ~45 KB/s to the bag at 60 Hz (~180 at
-  240), next to ~18 KB/s for the VIO's poses.
+- **Rate:** the GT is published at most `ground_truth.max_rate` (60) times per second, the first mocap pose in each
+  1/60 s. The laptop's launch sends the mocap at most 60 Hz too (the mocap itself runs at ~240 Hz), so the GT comes
+  at ~50-60 Hz. Each GT message is 740 bytes: ~45 KB/s in the bag at 60 Hz, next to ~18 KB/s for the VIO's poses.
 - **In the bag:** the GT always. The mocap's own pose (`/vrpn_mocap/holybro_px4/pose`) only with `record:=all`, which
   a replay with `ground_truth:=mocap` needs to place it again.
 
 **Where the mocap comes from:**
 - The topic must reach the companion on `ROS_DOMAIN_ID` 10.
 - The VRPN server (192.168.1.163) is on the lab network, not the `pixhawk4` Wi-Fi, so the client runs on the laptop
-  (Jazzy, in a plain shell):
+  (Jazzy; once: `sudo apt install ros-jazzy-vrpn-mocap ros-jazzy-topic-tools`):
   ```bash
-  unset ROS_STATIC_PEERS ROS_LOCALHOST_ONLY
-  export ROS_DOMAIN_ID=10 FASTRTPS_DEFAULT_PROFILES_FILE=~/holybro_vio/ros2_ws/src/holybro_vio/config/fastdds_laptop.xml
-  ros2 launch vrpn_mocap client.launch.yaml server:=192.168.1.163
+  source /opt/ros/jazzy/setup.bash
+  ros2 launch ~/holybro_vio/tools/mocap_laptop.launch.py
   ```
-  It prints `Created new tracker holybro_px4`. `VRPN connection is bad`, over and over, means the connection to the
-  mocap PC broke: restart the client, and run only one client at a time.
-- The profile `fastdds_laptop.xml` is needed (see "The laptop and the companion" under DDS below).
+  - vrpn_mocap's client reads the mocap PC and publishes every rigid body at the mocap's rate (~240 Hz) under
+    `/vrpn_mocap_raw/`: on the laptop only.
+  - `topic_tools throttle` forwards the drone's rigid body to `ground_truth.mocap_topic`
+    (`/vrpn_mocap/holybro_px4/pose`) at most 60 times a second: the only mocap topic that crosses the Wi-Fi. That is
+    4x fewer packets over the Wi-Fi and 4x less Python work on the companion.
+  - The client never sends over the Wi-Fi itself, so a congested Wi-Fi can't hold it up. Before (2026-12-07), it
+    did: the client stopped reading the mocap PC for 0.1-0.5 s at a time and stamped the queued poses late, the GT
+    ~94 ms late on average.
+  - Settings: `tools/mocap_laptop.yaml` (server, rigid body, rate, ...; `config:=` for another file). The domain and
+    the topic come from `holybro_vio.yaml`, the profile `fastdds_laptop.xml` (see "The laptop and the companion"
+    under DDS below) is set for both processes, whatever the shell has.
+  - It prints `Created new tracker holybro_px4`. `VRPN connection is bad`, over and over, means the connection to
+    the mocap PC broke: restart it, and run only one mocap client at a time.
+  - **Check on the laptop**, from another shell: the export the launch prints, then `ros2 topic hz
+    /vrpn_mocap/holybro_px4/pose`: ~50-60 Hz (`/vrpn_mocap_raw/holybro_px4/pose`: ~240).
 - The companion then needs `dds: localhost_only: false` in `holybro_vio.yaml` (the default). The launch says so when
   it is `true`.
   With `false`, the laptop sees every topic: subscribe to poses only, never images.
@@ -548,14 +559,15 @@ sudo systemctl restart chrony
 **Status line**, once a second:
 
 ```
-[gt_pose] mocap 240 Hz, GT 60 Hz, GT camera at (0.10, -0.02, 0.84) m, VIO - GT 0.04 m (largest 0.07)
+[gt_pose] mocap 60 Hz, GT 55 Hz, GT camera at (0.10, -0.02, 0.84) m, VIO - GT 0.04 m (largest 0.07)
 ```
 
 `VIO - GT` is the newest VIO pose minus the newest GT pose, when the VIO pose arrives. It is rough: the VIO's delay
 (~50 ms) times the speed comes in.
 
-**CPU:** `gt_pose.py` handles each mocap pose in Python, ~240 per second on the Atom. This hasn't been measured. Check
-that the `[vio_pose]` delay doesn't climb with it.
+**CPU:** `gt_pose.py` and `vio_pose.py` handle each mocap pose in Python on the Atom: ~60 per second each with the
+laptop's launch. With the mocap at 240 Hz (and the teleop running), OpenVINS fell to 11-14 Hz with ~200 ms delay in
+flight (2026-12-07); whether the mocap was the cause isn't known yet. Check that the `[vio_pose]` delay doesn't climb.
 
 **Files** (no text outputs; everything the run produces is in its bag):
 - `record:=poses` (default) or `all`, in `~/holybro_vio/data/<run>/`:
@@ -635,7 +647,7 @@ ros2 bag play ~/holybro_vio/data/handheld_1/bag      # add -r 4 to play 4x faste
   `fastdds_laptop.xml` on the laptop, see "The laptop and the companion" under Run).
 
 **VIO against GT, top view** (runs with `ground_truth:=mocap`): `tools/plot_vio_gt.py` draws the GT (black) and
-OpenVINS (yellow) camera paths, saves the figure and shows it:
+OpenVINS (yellow) camera paths with a line of numbers above them, prints the numbers, saves the figure and shows it:
 
 ```bash
 source /opt/ros/jazzy/setup.bash
@@ -644,6 +656,13 @@ run=~/holybro_vio/data/teleop_with_mocap_gt
 ```
 
 - Both paths are plotted as recorded, without alignment: both are in `global` and start at the same pose.
+- **GT - VIO time offset:** how much later the GT is stamped than the VIO for the same instant, found by lining up
+  the two paths' speeds. It is the clocks' difference plus the mocap's own delay (the GT is stamped when the laptop
+  receives each pose). With chrony running it should be small; `teleop_with_mocap_gt` (before chrony): +666 ms.
+- **RMSE, max error:** the distance between the VIO and the GT position at each VIO camera pose, the GT taken at the
+  VIO's stamp plus the offset. No spatial alignment.
+- **OpenVINS rate:** its poses per second on `/ov_msckf/poseimu` (all of them, also those `vio_pose` held for missing
+  mocap), first to last. The camera gives 15.
 - The topics come from the run's own `holybro_vio.yaml` (`pose.topic`, `ground_truth.topic`).
 - Runs without the GT are refused with a message.
 

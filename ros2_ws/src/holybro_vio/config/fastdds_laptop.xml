@@ -14,6 +14,10 @@
      didn't show /vrpn_mocap/holybro_px4/pose from the laptop's mocap client; with this profile it did.
      initialPeersList replaces the default announcement address, so domain 10's multicast address (239.255.0.1, port
      7400 + 250 x 10 = 9900) is listed too: processes on the laptop keep finding each other. Domain 10 only.
+     non_blocking_send: a message the UDP socket can't take right away (the Wi-Fi's queue is full) is dropped instead of
+     the sender waiting for room. Waiting most likely held up the mocap client: it stopped reading the mocap PC for
+     0.1-0.5 s at a time, then stamped the queued poses late (the GT ~94 ms late on average in
+     teleop_with_mocap_gt_synced, 2026-12-07). The mocap is best effort anyway.
      The transports are otherwise Fast DDS's defaults (shared memory + UDPv4). -->
 <profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
   <transport_descriptors>
@@ -21,6 +25,7 @@
       <transport_id>udp_peers</transport_id>
       <type>UDPv4</type>
       <maxInitialPeersRange>30</maxInitialPeersRange>
+      <non_blocking_send>true</non_blocking_send>
     </transport_descriptor>
     <transport_descriptor>
       <transport_id>shm_local</transport_id>

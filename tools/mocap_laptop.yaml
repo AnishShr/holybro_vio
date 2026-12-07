@@ -1,0 +1,26 @@
+# The mocap client on the LAPTOP (tools/mocap_laptop.launch.py), for the companion's ground_truth:=mocap. Every key
+# is required. Paths are relative to the repository (~/holybro_vio).
+
+# The companion's settings, read for two values so both sides agree: dds.domain_id (the drone's domain) and
+# ground_truth.mocap_topic (the one mocap topic the drone subscribes to; this launch publishes it)
+vio_config: ros2_ws/src/holybro_vio/config/holybro_vio.yaml
+# Fast DDS profile for the laptop's processes: finds the companion over the pixhawk4 Wi-Fi, never waits on a full
+# Wi-Fi queue (see the file)
+dds_profile: ros2_ws/src/holybro_vio/config/fastdds_laptop.xml
+
+# vrpn_mocap's client (apt ros-jazzy-vrpn-mocap)
+server: 192.168.1.163        # the VRPN server: the mocap PC, on the lab network (192.168.1.141 until 2026-12-04)
+update_freq: 1000.0          # [Hz] how often the client reads the server: the stamps' resolution (vrpn_mocap's default
+                             # 100 put a 240 Hz mocap's stamps on 10 ms ticks, mocap_calm_1)
+use_vrpn_timestamps: false   # false: stamped when the laptop reads each pose (the laptop's clock, which chrony
+                             # shares with the companion); true: the mocap PC's own stamps (its clock, not synced)
+raw_namespace: /vrpn_mocap_raw  # the client's topics, /vrpn_mocap_raw/<rigid body>/pose at the mocap's rate
+                             # (~240 Hz): for the laptop only; nothing on the drone subscribes to them, so they never
+                             # cross the Wi-Fi
+
+# What crosses the Wi-Fi: one rigid body, thinned
+rigid_body: holybro_px4      # the drone's rigid body in the mocap (Motive's name)
+rate: 60.0                   # [Hz] forwarded to ground_truth.mocap_topic at most this often (topic_tools throttle,
+                             # apt ros-jazzy-topic-tools): 4x fewer packets over the Wi-Fi and 4x less Python work on
+                             # the companion than the mocap's 240. The companion's GT is at most 60 Hz anyway
+                             # (ground_truth.max_rate)

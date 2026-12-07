@@ -102,8 +102,9 @@ ground_truth:
   mocap_topic: /vrpn_mocap/holybro_px4/pose  # geometry_msgs/PoseStamped of the drone's rigid body (vrpn_mocap). It must
                                           # reach this computer's domain: from a mocap client on another computer
                                           # (the laptop) only with dds.localhost_only false
-  max_rate: 60                            # [Hz] topic at most this often (the mocap comes at ~240 Hz): 740 bytes each,
-                                          # so ~45 KB/s in the bag at 60 Hz, ~180 KB/s at 240 (the VIO's poses: ~18)
+  max_rate: 60                            # [Hz] topic at most this often (the mocap runs at ~240 Hz; the laptop's
+                                          # tools/mocap_laptop.launch.py sends it at <= 60): 740 bytes each, so
+                                          # ~45 KB/s in the bag at 60 Hz (the VIO's poses: ~18)
   # Where the camera sits on the rigid body: the pose of frame (in the driver's /tf_static tree) in the rigid body's
   # frame. Not measured. The rotation: the rigid body holybro_px4 had camera_link's axes (x forward, z up) within
   # ~1 deg in mocap_calm_1 (2026-11-10); if it was created again since, check it. A wrong rotation turns the whole GT

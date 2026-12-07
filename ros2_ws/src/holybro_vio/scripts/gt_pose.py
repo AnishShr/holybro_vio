@@ -11,7 +11,8 @@ At the VIO's first camera pose T_g_c0 (--vio-topic, vio_pose.py's Odometry in "g
 received then (at most --max-age s old: the drone stands still while OpenVINS initialises), the anchor is
   T_g_w = T_g_c0 * T_w_c0^-1,
 and the mocap poses after that are published as the camera's pose in global, T_g_c = T_g_w * T_w_c, at most
---max-rate per second (the first in each 1/max-rate s of the mocap's stamps; the mocap comes at ~240 Hz):
+--max-rate per second (the first in each 1/max-rate s of the mocap's stamps; the mocap runs at ~240 Hz, the laptop
+sends <= 60):
 
   --topic   nav_msgs/Odometry, as the VIO's: frame "global" (the VIO message's), child_frame_id the VIO's camera
             frame, stamp = the mocap message's (the clock of the computer running the mocap client), covariance and
@@ -23,7 +24,7 @@ tests --rpy's roll and pitch: a few degrees at most. Yaw and --xyz it can't test
 
 One line per period on the launch's screen:
 
-  [gt_pose] mocap 240 Hz, GT 60 Hz, GT camera at (0.10, -0.02, 0.84) m, VIO - GT 0.04 m (largest 0.07)
+  [gt_pose] mocap 60 Hz, GT 55 Hz, GT camera at (0.10, -0.02, 0.84) m, VIO - GT 0.04 m (largest 0.07)
 
   VIO - GT  the newest VIO pose minus the newest GT pose when the VIO pose arrives (rough: the VIO's delay, ~50 ms,
             times the speed comes in)
