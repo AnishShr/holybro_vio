@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- Fast DDS profile for the LAPTOP's shells (Jazzy, or Humble), not the companion's: it lets them find the drone's
+     companion (192.168.4.2) on domain 10. In every laptop shell that sends to or reads from the drone, the mocap
+     client included:
+       export ROS_DOMAIN_ID=10 FASTRTPS_DEFAULT_PROFILES_FILE=~/holybro_vio/ros2_ws/src/holybro_vio/config/fastdds_laptop.xml
+     and no ROS_STATIC_PEERS or ROS_LOCALHOST_ONLY in that shell.
+     Why: the laptop is on the lab cable (its default route) and the pixhawk4 Wi-Fi; its multicast leaves by the cable,
+     so neither computer discovers the other by default. Unicast announcements to the companion fix that: the companion
+     learns the laptop's address from them and answers, so nothing changes on the companion.
+     Instead of ROS_STATIC_PEERS=192.168.4.2: an address without a port is announced to the first N DDS participants on
+     that computer, N = maxInitialPeersRange, Fast DDS's default 4 (which ROS_STATIC_PEERS keeps). The companion runs more
+     processes than that (PX4 agent, camera, OpenVINS, vio_pose, gt_pose, the recorder, the ros2 daemon, ...), and the
+     ones past the 4th never hear about the laptop. 2026-12-07: with ROS_STATIC_PEERS the companion's `ros2 topic list`
+     didn't show /vrpn_mocap/holybro_px4/pose from the laptop's mocap client; with this profile it did.
+     initialPeersList replaces the default announcement address, so domain 10's multicast address (239.255.0.1, port
+     7400 + 250 x 10 = 9900) is listed too: processes on the laptop keep finding each other. Domain 10 only.
+     The transports are otherwise Fast DDS's defaults (shared memory + UDPv4). -->
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <transport_descriptors>
+    <transport_descriptor>
+      <transport_id>udp_peers</transport_id>
+      <type>UDPv4</type>
+      <maxInitialPeersRange>30</maxInitialPeersRange>
+    </transport_descriptor>
+    <transport_descriptor>
+      <transport_id>shm_local</transport_id>
+      <type>SHM</type>
+    </transport_descriptor>
+  </transport_descriptors>
+
+  <participant profile_name="companion_peer" is_default_profile="true">
+    <rtps>
+      <builtin>
+        <initialPeersList>
+          <locator>
+            <udpv4>
+              <address>192.168.4.2</address>
+            </udpv4>
+          </locator>
+          <locator>
+            <udpv4>
+              <address>239.255.0.1</address>
+              <port>9900</port>
+            </udpv4>
+          </locator>
+        </initialPeersList>
+      </builtin>
+      <userTransports>
+        <transport_id>shm_local</transport_id>
+        <transport_id>udp_peers</transport_id>
+      </userTransports>
+      <useBuiltinTransports>false</useBuiltinTransports>
+    </rtps>
+  </participant>
+</profiles>

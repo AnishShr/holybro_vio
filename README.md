@@ -172,8 +172,8 @@ cd ~/holybro_vio
 - **`Killed signal terminated program cc1plus`:** the build ran out of the 4 GB of memory. Set `colcon.jobs: 1` in
   `setup.yaml` on the laptop, `sync`, and run `build` again; it continues where it stopped.
 - **Any other error:** copy the first error message (scroll back in tmux) and stop there.
-- A rebuild is needed only after changes to OpenVINS or the patch. Changes to `launch/` and `config/` need only a
-  `sync`.
+- A rebuild is needed after changes to OpenVINS or the patch, and after a new file in the package (a new script,
+  launch or config file) or a change to its `CMakeLists.txt`. Changes to existing files need only a `sync`.
 
 ## Testing on the drone, step by step
 
@@ -483,27 +483,58 @@ stamp is the mocap message's. Nothing goes on `/tf`: the GT is not part of the t
 
 **Where the mocap comes from:**
 - The topic must reach the companion on `ROS_DOMAIN_ID` 10.
-- The VRPN server (192.168.1.163) is on the lab network, not the `pixhawk4` Wi-Fi, so the client runs on the laptop:
+- The VRPN server (192.168.1.163) is on the lab network, not the `pixhawk4` Wi-Fi, so the client runs on the laptop
+  (Jazzy, in a plain shell):
   ```bash
-  export ROS_DOMAIN_ID=10 ROS_STATIC_PEERS=192.168.4.2
+  unset ROS_STATIC_PEERS ROS_LOCALHOST_ONLY
+  export ROS_DOMAIN_ID=10 FASTRTPS_DEFAULT_PROFILES_FILE=~/holybro_vio/ros2_ws/src/holybro_vio/config/fastdds_laptop.xml
   ros2 launch vrpn_mocap client.launch.yaml server:=192.168.1.163
   ```
-- `ROS_STATIC_PEERS` is needed (see "The laptop and the companion" under DDS below).
+  It prints `Created new tracker holybro_px4`. `VRPN connection is bad`, over and over, means the connection to the
+  mocap PC broke: restart the client, and run only one client at a time.
+- The profile `fastdds_laptop.xml` is needed (see "The laptop and the companion" under DDS below).
 - The companion then needs `dds: localhost_only: false` in `holybro_vio.yaml` (the default). The launch says so when
   it is `true`.
   With `false`, the laptop sees every topic: subscribe to poses only, never images.
+- **Check on the companion**, before starting the launch:
+  ```bash
+  export ROS_DOMAIN_ID=10 ROS_LOCALHOST_ONLY=0; ros2 daemon stop
+  ros2 topic list | grep vrpn          # /vrpn_mocap/holybro_px4/pose; if empty, again after ~5 s
+  ```
 - **Check before arming:**
   - `[vio_pose] the mocap is there: camera pose published` means the mocap arrives.
-  - `[vio_pose] camera pose held: no mocap on ... yet` means it doesn't reach the companion's processes.
-  - The laptop's peer address reaches only the companion's first few DDS processes. If the mocap doesn't arrive, the
-    companion's processes need the laptop's address too (not built yet).
+  - `[vio_pose] camera pose held: no mocap on ... yet` means it doesn't reach the companion's processes: is the
+    laptop's client running, with the profile?
 
 **Clocks:** the GT's stamps are from the computer running the mocap client: the laptop's clock, if vrpn_mocap runs
-there. vrpn_mocap stamps when it receives a pose, unless `use_vrpn_timestamps` is set.
-- In `mocap_calm_1` the laptop's clock was ~116 ms off the companion's, drifting ~2 ms/min.
-- This doesn't change the anchoring (the drone is still then) or the path in rviz.
-- It does shift the GT against the VIO in a plot over time: take the offset out there. Or use when the bag received
-  each message, which is on the companion's clock but includes the Wi-Fi's delay.
+there. vrpn_mocap stamps when it receives a pose, unless `use_vrpn_timestamps` is set. The VIO's stamps are the
+companion's clock.
+- **Sync the companion to the laptop** with chrony (below). Without it the two were ~116 ms apart in `mocap_calm_1`
+  (2026-11-10) and ~0.66 s in `teleop_with_mocap_gt` (2026-12-07). With it: ~0.2 ms right after the first sync.
+- An offset doesn't change the anchoring (the drone is still then) or the paths in rviz or `tools/plot_vio_gt.py`.
+  It does shift the GT against the VIO in a plot over time.
+
+**Clock sync (chrony), once per computer.** The laptop serves NTP on the `pixhawk4` Wi-Fi; the companion follows it.
+chrony replaces `systemd-timesyncd` on both.
+
+```bash
+# laptop: chrony keeps syncing the laptop from the internet and answers the companion
+sudo apt install chrony
+printf 'allow 192.168.4.0/24\nlocal stratum 10\n' | sudo tee /etc/chrony/conf.d/pixhawk4.conf
+sudo systemctl restart chrony
+# companion (apt needs the internet shared: companion_internet.sh up on the laptop, down afterwards)
+sudo apt update && sudo apt install chrony
+echo 'server 192.168.4.200 iburst minpoll 0 maxpoll 4' | sudo tee /etc/chrony/sources.d/laptop.sources
+sudo systemctl restart chrony
+```
+
+- `local stratum 10`: the laptop keeps answering without internet. `minpoll 0 maxpoll 4`: the companion asks every
+  1-16 s, so chrony can keep the samples with the least Wi-Fi delay.
+- It starts at boot: the companion syncs once the laptop is on the Wi-Fi. A clock more than 1 s off is stepped only in
+  chrony's first 3 updates, so let it sync **before** starting a launch (a step while nodes run is a time jump).
+- **Check on the companion before a run:** `chronyc tracking`: `Reference ID ... (192.168.4.200)` and `System time`
+  a few ms at most. `Skew` and `Root dispersion` are huge for the first minutes after chrony starts; that's normal.
+  On the laptop, `sudo chronyc clients` lists 192.168.4.2.
 
 **Where the camera sits on the rigid body** (`ground_truth: frame, xyz, rpy`) is not measured.
 - Now: `camera_link` at the rigid body's origin, with its axes. In `mocap_calm_1` (2026-11-10) the rigid body
@@ -556,15 +587,25 @@ Mbit/s, shared with QGC. DDS sends a topic over the Wi-Fi only when something th
 
 **The laptop and the companion:** the laptop is on two networks, the lab cable and the `pixhawk4` Wi-Fi. Its
 multicast goes out by the cable, so with default settings the two computers don't find each other's topics. In every
-laptop shell that should see the drone (and for the mocap client), give DDS the companion's address:
+laptop shell that should see the drone (and for the mocap client), give DDS the companion's address with the profile
+`config/fastdds_laptop.xml`:
 
 ```bash
-export ROS_DOMAIN_ID=10 ROS_STATIC_PEERS=192.168.4.2
+unset ROS_STATIC_PEERS ROS_LOCALHOST_ONLY
+export ROS_DOMAIN_ID=10 FASTRTPS_DEFAULT_PROFILES_FILE=~/holybro_vio/ros2_ws/src/holybro_vio/config/fastdds_laptop.xml
 ros2 daemon stop
 ros2 topic hz /camera/infra1/camera_info      # 15 Hz when the camera runs
 ```
 
-`ros2 multicast send/receive` on the laptop tests the cable, not the Wi-Fi, so it fails even when the topics work.
+- Why not `ROS_STATIC_PEERS=192.168.4.2`: it announces the laptop to the companion's first 4 DDS processes only. The
+  companion runs more (PX4 agent, camera, OpenVINS, `vio_pose`, `gt_pose`, the recorder, `ros2` commands), and the
+  later ones never find the laptop. On 2026-12-07 the companion didn't see the mocap with it; with the profile it did.
+  The profile announces to the first 30.
+- Jazzy says `ROS_LOCALHOST_ONLY is deprecated` when that variable is set at all: leave it out on the laptop.
+- The companion may print `sequence size exceeds remaining buffer` once when it first meets a Jazzy laptop process.
+  It's harmless: Humble and Jazzy describe their DDS participants differently, which costs the companion the laptop's
+  node names, not any topic data.
+- `ros2 multicast send/receive` on the laptop tests the cable, not the Wi-Fi, so it fails even when the topics work.
 
 ## Replay and view a run (laptop)
 
@@ -590,8 +631,21 @@ ros2 bag play ~/holybro_vio/data/handheld_1/bag      # add -r 4 to play 4x faste
   camera's x (its right). Where VIO and GT agree, they lie on the camera trail's red axes.
 - **TF** (off; tick it in the Displays panel): the whole tree, every frame under `global`. The camera's frames are
   only a few cm apart, so their names overlap.
-- The same view works live, on the companion's screen or on the laptop with `localhost_only: false` (and
-  `ROS_STATIC_PEERS=192.168.4.2` on the laptop, see "DDS" under Run).
+- The same view works live, on the companion's screen or on the laptop with `localhost_only: false` (and the profile
+  `fastdds_laptop.xml` on the laptop, see "The laptop and the companion" under Run).
+
+**VIO against GT, top view** (runs with `ground_truth:=mocap`): `tools/plot_vio_gt.py` draws the GT (black) and
+OpenVINS (yellow) camera paths, saves the figure and shows it:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+run=~/holybro_vio/data/teleop_with_mocap_gt
+~/holybro_vio/tools/plot_vio_gt.py $run $run/vio_vs_gt.png
+```
+
+- Both paths are plotted as recorded, without alignment: both are in `global` and start at the same pose.
+- The topics come from the run's own `holybro_vio.yaml` (`pose.topic`, `ground_truth.topic`).
+- Runs without the GT are refused with a message.
 
 **In a plotter of your own**, read `/holybro_vio/camera_pose` straight from the bag with `rosbag2_py`:
 
