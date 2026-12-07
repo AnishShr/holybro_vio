@@ -23,8 +23,8 @@ from launch_ros.actions import Node
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
-KEYS = {"vio_config": str, "dds_profile": str, "server": str, "update_freq": float, "use_vrpn_timestamps": bool,
-        "raw_namespace": str, "rigid_body": str, "rate": float}
+KEYS = {"vio_config": str, "dds_profile": str, "server": str, "port": int, "update_freq": float,
+        "use_vrpn_timestamps": bool, "raw_namespace": str, "rigid_body": str, "rate": float}
 
 
 def settings(config):
@@ -37,8 +37,8 @@ def settings(config):
     for k, t in KEYS.items():
         if isinstance(cfg[k], bool) != (t is bool) or not isinstance(cfg[k], (int, float) if t is float else t):
             raise RuntimeError("%s: %s is %r, not %s" % (config, k, cfg[k], t.__name__))
-    if cfg["rate"] <= 0 or cfg["update_freq"] <= 0:
-        raise RuntimeError("%s: rate and update_freq must be > 0" % config)
+    if cfg["rate"] <= 0 or cfg["update_freq"] <= 0 or not 0 < cfg["port"] < 65536:
+        raise RuntimeError("%s: rate and update_freq must be > 0, port 1-65535" % config)
     if not cfg["raw_namespace"].startswith("/"):
         raise RuntimeError("%s: raw_namespace %s: an absolute name" % (config, cfg["raw_namespace"]))
     profile = os.path.join(REPO, cfg["dds_profile"])
@@ -69,7 +69,7 @@ def setup(context):
                     % (raw_topic, mocap_topic, cfg["rate"], domain, domain, profile)),
         Node(package="vrpn_mocap", executable="client_node", namespace=cfg["raw_namespace"],
              name="vrpn_mocap_client_node", output="screen", emulate_tty=True,
-             parameters=[{"server": cfg["server"], "update_freq": float(cfg["update_freq"]),
+             parameters=[{"server": cfg["server"], "port": cfg["port"], "update_freq": float(cfg["update_freq"]),
                           "use_vrpn_timestamps": cfg["use_vrpn_timestamps"],
                           "sensor_data_qos": True}]),  # best effort: a late pose is no use, never resend it
         Node(package="topic_tools", executable="throttle", name="mocap_throttle", output="screen", emulate_tty=True,

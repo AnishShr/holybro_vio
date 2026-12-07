@@ -10,6 +10,8 @@ dds_profile: ros2_ws/src/holybro_vio/config/fastdds_laptop.xml
 
 # vrpn_mocap's client (apt ros-jazzy-vrpn-mocap)
 server: 192.168.1.163        # the VRPN server: the mocap PC, on the lab network (192.168.1.141 until 2026-12-04)
+port: 3883                   # the VRPN server's port (VRPN's standard). vrpn_mocap's own fallback is 0 ("server or
+                             # port invalid"): its client.launch.yaml is what usually supplies 3883
 update_freq: 1000.0          # [Hz] how often the client reads the server: the stamps' resolution (vrpn_mocap's default
                              # 100 put a 240 Hz mocap's stamps on 10 ms ticks, mocap_calm_1)
 use_vrpn_timestamps: false   # false: stamped when the laptop reads each pose (the laptop's clock, which chrony

@@ -34,7 +34,8 @@ docs: `README.md`.
   topic crossing the Wi-Fi; the profile has `non_blocking_send`. Why (2026-12-07): with the client publishing 240 Hz
   straight over the congested Wi-Fi, the GT was stamped ~94 ms late on average (after chrony): 11 GT samples jump
   2-9 cm within 0.3-17 ms right after 0.1-0.5 s GT gaps = a backlog read and stamped late, most likely the client
-  blocked in sending. Not verified on a flight yet: the plot's offset should be ~0.
+  blocked in sending. Verified on `teleop_mocap_throttled` (2026-12-07): offset +0 ms, 0 late-stamped bursts, GT
+  ~53 Hz, and OpenVINS back to 14.9 Hz (1 % of images dropped, delay ~50-60 ms in flight).
 - **Clocks synced since 2026-12-07:** chrony on both; the laptop serves NTP on the Wi-Fi (`/etc/chrony/conf.d/
   pixhawk4.conf`: allow 192.168.4.0/24, local stratum 10), the companion follows it (`/etc/chrony/sources.d/
   laptop.sources`: server 192.168.4.200 iburst minpoll 0 maxpoll 4); 0.2 ms after the first sync. Before: 0.12 s

@@ -497,9 +497,9 @@ stamp is the mocap message's. Nothing goes on `/tf`: the GT is not part of the t
   - The client never sends over the Wi-Fi itself, so a congested Wi-Fi can't hold it up. Before (2026-12-07), it
     did: the client stopped reading the mocap PC for 0.1-0.5 s at a time and stamped the queued poses late, the GT
     ~94 ms late on average.
-  - Settings: `tools/mocap_laptop.yaml` (server, rigid body, rate, ...; `config:=` for another file). The domain and
-    the topic come from `holybro_vio.yaml`, the profile `fastdds_laptop.xml` (see "The laptop and the companion"
-    under DDS below) is set for both processes, whatever the shell has.
+  - Settings: `tools/mocap_laptop.yaml` (server and port, rigid body, rate, ...; `config:=` for another file). The
+    domain and the topic come from `holybro_vio.yaml`, the profile `fastdds_laptop.xml` (see "The laptop and the
+    companion" under DDS below) is set for both processes, whatever the shell has.
   - It prints `Created new tracker holybro_px4`. `VRPN connection is bad`, over and over, means the connection to
     the mocap PC broke: restart it, and run only one mocap client at a time.
   - **Check on the laptop**, from another shell: the export the launch prints, then `ros2 topic hz
