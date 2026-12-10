@@ -1,10 +1,9 @@
 # setup_workspace.py: what it checks, patches, copies and builds. Every key is required; paths are relative to this
 # file. Branch jetson_x650: the companion is the X650's Jetson Orin Nano (JetPack 6.2 = Ubuntu 22.04, ROS 2 Humble). It
 # needs internet for the setup (apt, the ONNX Runtime build, the uXRCE-DDS agent's build fetches Fast-DDS). The sources
-# are prepared on the laptop and copied over, as on the PX4 Vision (or prepared on the Jetson itself: sources needs git
-# and a clone of this repository there):
-#   laptop:  ./setup_workspace.py --config setup.yaml [--dry-run] sources sync
-#   Jetson:  ./setup_workspace.py --config setup.yaml [--dry-run] check onnxruntime agent build
+# are prepared on the Jetson itself (a clone of this repository there), or on the laptop and copied over (sync):
+#   Jetson:  ./setup_workspace.py --config setup.yaml [--dry-run] sources check onnxruntime agent build
+#   or laptop: ... sources sync, then Jetson: ... check onnxruntime agent build
 # onnxruntime (hours) and agent (~30 min) build once; later runs skip them when they are installed.
 
 workspace: ros2_ws                   # the colcon workspace (its src/ holds holybro_vio and the sources below)
@@ -44,8 +43,8 @@ apt:
 # Python modules the scripts and launch files import (check imports them with ROS sourced)
 python_modules: [numpy, yaml, cv2, rclpy, launch, launch_ros, ament_index_python, rosbag2_py, serial, gps_msgs]
 
-# The RealSense udev rules: without them the IMU fails with "Permission denied" (seen on the PX4 Vision's companion
-# 2026-11-09; apt's ros-humble-librealsense2 doesn't install them). check warns if none of these exists
+# The RealSense udev rules: without them the IMU fails with "Permission denied" (apt's ros-humble-librealsense2
+# doesn't install them). check warns if none of these exists
 udev_rules:
   - /etc/udev/rules.d/60-librealsense2-udev-rules.rules
   - /lib/udev/rules.d/60-librealsense2-udev-rules.rules

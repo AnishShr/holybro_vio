@@ -1,7 +1,7 @@
 # holybro_vio (branch jetson_x650) on ROS 2 Humble, on an x86 computer with an NVIDIA GPU: builds the repository and
 # replays recorded runs off the Jetson (OpenVINS, LET-VINS on the GPU, px4_offboard_tests, the uXRCE-DDS agent).
 # The image holds only dependencies. The repository is mounted (compose.yaml) at ~/holybro_vio and set up inside with
-# setup_workspace.py, as on the Jetson: sources check onnxruntime agent build (JETSON_X650.md section 6).
+# setup_workspace.py, as on the Jetson: sources check onnxruntime agent build (README "Docker").
 #
 # Derived from the vio_humble image the branch was first built and replayed in (the laptop's ~/vio_humble_docker,
 # 2026-11-13): the same base, Ubuntu's OpenCV 4.5, CUDA 12.8 runtime, cuDNN 9 and ONNX Runtime 1.22.0 (x64 GPU

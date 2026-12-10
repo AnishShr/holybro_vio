@@ -9,7 +9,7 @@ Runs the teleop node (px4_offboard_tests/teleop.py): cmd_vel -> PX4 Offboard vel
 
 The keyboard is not part of this launch: teleop_twist_keyboard reads keys from its own
 terminal, and launch does not pass keyboard input on. Run it in a separate terminal, on the Jetson over ssh or on
-the laptop (DDS profile, JETSON_X650.md "5. Offboard tests"):
+the laptop (DDS profile, README "Offboard tests"):
     ros2 run teleop_twist_keyboard teleop_twist_keyboard
 
 config: a file name is looked up in this package's config folder; a path is used as given.

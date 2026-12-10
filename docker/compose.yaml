@@ -4,7 +4,7 @@
 #   start:  docker compose -f docker/compose.yaml run --rm --user "$(id -u):$(id -g)" --name holybro_vio holybro_vio
 #   more shells in it:  docker exec -it holybro_vio bash
 # Always --rm (the container goes when its shell exits) and --user (files in the repository stay yours).
-# Inside, once (JETSON_X650.md section 6):
+# Inside, once (README "Docker"):
 #   ./setup_workspace.py --config setup.yaml sources check onnxruntime agent build
 name: holybro_vio                # the volume: holybro_vio_home
 services:

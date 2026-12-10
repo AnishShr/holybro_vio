@@ -2,7 +2,7 @@
 # on the Holybro X650 (Pixhawk 6X on the Pixhawk Jetson Baseboard, PX4 v1.17.0) from its Jetson Orin Nano
 # (ROS 2 Humble, px4_msgs release/1.17: this repository's submodule; the uXRCE-DDS agent: agent.launch.py).
 # Every key is required. jetson_x650, new: not flown on the X650 yet. PX4 setup (parameters, COM_OF_LOSS_T,
-# the GPS for the local position): JETSON_X650.md "2. PX4".
+# the GPS for the local position): README "PX4".
 #
 # Heights for an open field (no obstacles above 0.5 m within the fence): the drone takes off to 1.5 m, the
 # abort band is 0.5-3.0 m above the take-off point, the fence 4 m around it.
@@ -128,7 +128,7 @@ controller:
   type: px4_cascade
   params:
     hover_thrust: SET-ME    # the X650's normalized hover thrust: measure it before any rate flight
-                            # (JETSON_X650.md "3. Hover thrust": a Position-mode hover, hover_thrust_estimate in
+                            # (README "Hover thrust": a Position-mode hover, hover_thrust_estimate in
                             # its log). Not a number = the tool refuses to start
     tilt_max_deg: 20.0
     position_p: {xy: 0.95, z: 1.0}          # MPC_XY_P, MPC_Z_P

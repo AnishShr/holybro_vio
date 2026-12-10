@@ -32,7 +32,7 @@ max_solver_time: 0.04   # [s] per solve (real time)
 max_num_iterations: 8   # solver iterations per frame
 keyframe_parallax: 10.0 # keyframe selection threshold [px]
 
-#imu parameters. holybro_vio: config/openvins/kalibr_imu_chain.yaml's densities (x10 for the PX4 Vision's propeller
+#imu parameters. holybro_vio: config/openvins/kalibr_imu_chain.yaml's densities (x10 for the propellers'
 # vibration, see the README) times sqrt(200 Hz), VINS-Fusion's discrete per-sample values (vio_humble did the same)
 acc_n: 0.2937           # accelerometer measurement noise
 gyr_n: 0.02905          # gyroscope measurement noise
@@ -40,7 +40,7 @@ acc_w: 0.005845         # accelerometer bias random walk
 gyr_w: 0.0001571        # gyroscope bias random walk
 g_norm: 9.81            # gravity magnitude
 
-#unsynchronization parameters. holybro_vio: Kalibr on the PX4 Vision's D435i (2026-11-09) at exposure 6000 us, as
+#unsynchronization parameters. holybro_vio: Kalibr on the D435i (2026-11-09) at exposure 6000 us, as
 # config/openvins/estimator_config.yaml's timeshift_cam_imu (same sign: image stamp + td = IMU clock). Calibrate again
 # for another D435i
 estimate_td: 0          # static td

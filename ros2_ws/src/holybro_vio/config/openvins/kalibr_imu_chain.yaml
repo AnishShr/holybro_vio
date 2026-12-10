@@ -4,10 +4,10 @@
 # config/rs_d455/kalibr_imu_chain.yaml (the D455 has the same Bosch BMI055), as the Jackal's stereo_vio uses it.
 # openvins_start.py sets rostopic to the camera's IMU topic (holybro_vio.yaml camera namespace/name).
 # T_i_b and the intrinsics below are identities: the driver's IMU frame is the body frame, no IMU intrinsics.
-# holybro_vio: the noise densities are 10x OpenVINS's (below). The propellers shake the IMU: in hover_1 (2026-12-03)
-# the IMU's noise above ~10 Hz was 13x (accelerometer) and 11x (gyroscope) OpenVINS's values in the hover, ~25x at
-# touchdown, while the camera tracked fine. With OpenVINS's values the updates rejected most features in flight and all
-# of them from the descent on. The random walks are OpenVINS's.
+# holybro_vio: the noise densities are 10x OpenVINS's (below), for the propellers' vibration: with OpenVINS's values
+# the filter trusts the shaken IMU too much, its updates reject the camera's features as outliers, and it drifts on the
+# IMU alone. The X650's vibration isn't measured yet: replay a flight (README "Settings worth knowing"). The random
+# walks are OpenVINS's.
 
 imu0:
   T_i_b:

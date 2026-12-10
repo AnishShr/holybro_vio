@@ -3,7 +3,7 @@
 # on the Holybro X650 (Pixhawk 6X on the Pixhawk Jetson Baseboard, PX4 v1.17.0) from its Jetson Orin Nano
 # (ROS 2 Humble, px4_msgs release/1.17: this repository's submodule; the uXRCE-DDS agent: agent.launch.py).
 # Every key is required. jetson_x650, new: not flown on the X650 yet. PX4 setup (parameters, COM_OF_LOSS_T,
-# the GPS for the local position): JETSON_X650.md "2. PX4".
+# the GPS for the local position): README "PX4".
 #
 # Take off in Position mode to about 1.5 m, then switch to Offboard. cmd_vel then flies between 0.8 and 2.5 m
 # and within 3 m of PX4's local origin. With the GPS that origin is where PX4 first had a fix after power-on:
@@ -113,7 +113,7 @@ controller:
   type: px4_cascade
   params:
     hover_thrust: SET-ME    # the X650's normalized hover thrust: measure it before any rate flight
-                            # (JETSON_X650.md "3. Hover thrust": a Position-mode hover, hover_thrust_estimate in
+                            # (README "Hover thrust": a Position-mode hover, hover_thrust_estimate in
                             # its log). Not a number = the tool refuses to start
     tilt_max_deg: 20.0
     position_p: {xy: 0.95, z: 1.0}          # MPC_XY_P, MPC_Z_P

@@ -65,7 +65,7 @@ def setup(context):
         if cfg["jetson_address"] not in addresses:
             actions.append(LogInfo(msg="[agent] WARNING: no interface has %s (this computer: %s): PX4 sends to "
                                        "UXRCE_DDS_AG_IP, so it won't reach this agent. Give the baseboard's Ethernet "
-                                       "interface that address (JETSON_X650.md \"2. PX4\")"
+                                       "interface that address (README \"PX4\")"
                                        % (cfg["jetson_address"], ", ".join(addresses) or "none found")))
     else:
         if not os.path.exists(cfg["serial_device"]):

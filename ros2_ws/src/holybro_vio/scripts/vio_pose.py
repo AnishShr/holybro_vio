@@ -25,7 +25,7 @@ and one line per period on the launch's screen, readable over ssh without rviz:
   Hz        poses per second (OpenVINS: one per image it processed, the camera's rate if it keeps up;
             LET-VINS: one per back-end solve, half the camera's rate with multiple_thread 1)
   delay     now minus the newest pose's stamp (the image's capture time on this computer's clock), and the largest
-            in the period. If it climbs, the estimator is slower than the camera: see the README (CPU). "Now" is the
+            in the period. If it climbs, the estimator is slower than the camera: see the README (Load). "Now" is the
             node's clock: in a replay (use_sim_time, replay.launch.py) the bag's /clock, so the delay is in the
             bag's time (real delay x the playback rate). The status period runs on the same clock, so Hz stays
             poses per second of camera time at any playback rate
@@ -39,7 +39,7 @@ No GT, no camera pose (--mocap-topic, ground_truth:=mocap): the topic and /tf ar
 there, i.e. its newest pose came at most --mocap-max-age s ago (on the node's clock). The estimator runs regardless, and
 the status line goes on; it says when poses are held and how many:
 
-  [vio_pose] 15.0 Hz, ..., 3.2 m travelled; NOT PUBLISHED: 15 (no mocap on /vrpn_mocap/holybro_px4/pose for 2.4 s)
+  [vio_pose] 15.0 Hz, ..., 3.2 m travelled; NOT PUBLISHED: 15 (no mocap on /vrpn_mocap/holybro_x650/pose for 2.4 s)
 
 The mocap is subscribed raw (not deserialised): only its arrival counts (<= 60 per second from the laptop's launch).
 Writes no files. Started by launch/openvins.launch.py, letvins.launch.py and replay.launch.py.
@@ -285,10 +285,10 @@ class Pose:
                 if self.a.estimator == "openvins":
                     say("no pose yet (%.0f s): OpenVINS initialises once the drone has stood still for ~2 s "
                         "(on the ground, motors off), then publishes while it stands; it first waits for the camera. "
-                        "None after that: README step 5", waited)
+                        "None after that: README step 2", waited)
                 else:
                     say("no pose yet (%.0f s): LET-VINS loads LET-NET2 and waits for the camera, then initialises from "
-                        "its first frames (stereo: with the drone still; mono needs motion). README step 5", waited)
+                        "its first frames (stereo: with the drone still; mono needs motion). README step 2", waited)
             return
         if self.count == 0:
             say("no pose for %.1f s: %s stopped, or the camera did", now - self.t_last_msg, LABEL[self.a.estimator])

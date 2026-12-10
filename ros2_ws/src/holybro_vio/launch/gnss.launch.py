@@ -1,6 +1,6 @@
-"""The UM982 RTK GNSS receiver (dual antenna) on the companion's USB: scripts/gnss_fix.py publishes its position (RTK
+"""The UM982 RTK GNSS receiver (dual antenna) on the Jetson's USB: scripts/gnss_fix.py publishes its position (RTK
 when it gets corrections) and the heading from its two antennas as gps_msgs/GPSFix on gnss.topic (/gps/fix), with the
-gnss section of the YAML. On the companion:
+gnss section of the YAML. On the Jetson:
 
   ros2 launch holybro_vio gnss.launch.py                       # config/holybro_vio.yaml
   ros2 launch holybro_vio gnss.launch.py config:=other.yaml    # a file in config/, or a path

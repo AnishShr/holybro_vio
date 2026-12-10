@@ -1,17 +1,17 @@
 """The mocap client on the LAPTOP for holybro_vio's ground_truth:=mocap (Jazzy; apt ros-jazzy-vrpn-mocap and
 ros-jazzy-topic-tools):
   ros2 launch ~/holybro_vio/tools/mocap_laptop.launch.py [config:=<yaml>]
-Settings: tools/mocap_laptop.yaml (config:=, every key required), and from the companion's holybro_vio.yaml (the
+Settings: tools/mocap_laptop.yaml (config:=, every key required), and from the Jetson's holybro_vio.yaml (the
 repository's copy) its domain and the mocap topic its gt_pose / vio_pose subscribe to.
 - vrpn_mocap's client reads the mocap PC (VRPN) and publishes every rigid body at the mocap's rate (~240 Hz) under
   raw_namespace: on the laptop only, nothing on the drone subscribes to them.
 - topic_tools throttle forwards rigid_body's pose at most `rate` times a second to ground_truth.mocap_topic: the one
   mocap topic that crosses the Wi-Fi. The client itself only publishes on the laptop, so a congested Wi-Fi can't hold
-  it up and delay its stamps (2026-12-07: the GT ~94 ms late on average).
-- Both get the drone's domain and the laptop's Fast DDS profile; ROS_STATIC_PEERS, ROS_LOCALHOST_ONLY and
-  ROS_AUTOMATIC_DISCOVERY_RANGE are unset for them, whatever the shell has (for them only, not the terminal). To look
-  at the topics from another terminal: the same unset + export there (the launch prints it; README "The environment,
-  for the GT to cross the Wi-Fi").
+  it up and delay its stamps.
+- Both get the drone's domain and the laptop's Fast DDS profile (dds_profile, with the Jetson's address in place of
+  its SET-ME: refused until then); ROS_STATIC_PEERS, ROS_LOCALHOST_ONLY and ROS_AUTOMATIC_DISCOVERY_RANGE are unset for
+  them, whatever the shell has (for them only, not the terminal). To look at the topics from another terminal: the
+  same unset + export there (the launch prints it; README "DDS").
 """
 import os
 
@@ -29,7 +29,7 @@ KEYS = {"vio_config": str, "dds_profile": str, "server": str, "port": int, "upda
 
 
 def settings(config):
-    """(settings, domain, mocap topic, raw topic, profile path): config checked, the companion's two values read"""
+    """(settings, domain, mocap topic, raw topic, profile path): config checked, the Jetson's two values read"""
     with open(config) as f:
         cfg = yaml.safe_load(f)
     missing, unknown = [k for k in KEYS if k not in cfg], [k for k in cfg if k not in KEYS]
@@ -45,6 +45,9 @@ def settings(config):
     profile = os.path.join(REPO, cfg["dds_profile"])
     if not os.path.isfile(profile):
         raise RuntimeError("%s: dds_profile %s not found" % (config, profile))
+    with open(profile) as f:
+        if "SET-ME" in f.read():
+            raise RuntimeError("%s: put the Jetson's address in place of SET-ME in its initialPeersList" % profile)
     with open(os.path.join(REPO, cfg["vio_config"])) as f:
         vio = yaml.safe_load(f)
     domain, mocap_topic = vio["dds"]["domain_id"], vio["ground_truth"]["mocap_topic"]

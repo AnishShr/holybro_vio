@@ -1,7 +1,7 @@
 # agent.launch.py: PX4's uXRCE-DDS agent on the X650's Jetson, the bridge between PX4 (the Pixhawk 6X on the Jetson
 # baseboard) and ROS 2 (/fmu/in/..., /fmu/out/...). Every key is required. Built by setup_workspace.py's agent step
-# (setup.yaml agent.root). The ROS 2 domain is PX4's UXRCE_DDS_DOM_ID (10, JETSON_X650.md), not ROS_DOMAIN_ID.
-# jetson_x650, new: not run yet; the addresses are the PX4 docs' for the Jetson baseboard (JETSON_X650.md "2. PX4").
+# (setup.yaml agent.root). The ROS 2 domain is PX4's UXRCE_DDS_DOM_ID (10, README "PX4"), not ROS_DOMAIN_ID.
+# jetson_x650, new: not run yet; the addresses are the PX4 docs' for the Jetson baseboard (README "PX4").
 agent:
   executable: ~/microxrcedds_agent/bin/MicroXRCEAgent   # setup.yaml agent.root + bin/
   library_path: ~/microxrcedds_agent/lib                # its own Fast-DDS 2.14 (not ROS's), put first on LD_LIBRARY_PATH

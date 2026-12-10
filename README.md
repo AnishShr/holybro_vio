@@ -1,33 +1,30 @@
-# holybro_vio
+# holybro_vio: VIO and PX4 offboard tests on the Holybro X650 with a Jetson Orin Nano
 
-> **Branch `jetson_x650`**: the same VIO, plus LET-VINS (LET-NET2 + VINS-Fusion on the GPU) and PX4 offboard tests
-> (hover, cmd_vel velocity teleop, body rates + thrust; flown outdoors on PX4's own GPS), for the **Holybro X650 with
-> a Jetson Orin Nano** (Pixhawk Jetson Baseboard). Its setup, PX4 parameters and GPS, the hover thrust, LET-VINS and
-> the offboard tests: **[JETSON_X650.md](JETSON_X650.md)**. Below is the PX4 Vision's README (main branch): its
-> hardware and install sections (UP Core, `pixhawk4` Wi-Fi, steps 1-3) don't apply to the X650; running, the bag, the
-> mocap GT, replays and OpenVINS's settings
-> do, with `vio:=letvins` for LET-VINS where a launch takes `vio:=`. `docker/` builds a Humble image for building and
-> replaying on an x86 computer with an NVIDIA GPU (JETSON_X650.md section 6).
+Branch `jetson_x650`. Visual-inertial odometry on board the Holybro X650 development kit with the Pixhawk Jetson
+Baseboard: a Pixhawk 6X and a Jetson Orin Nano on one board, joined by an internal Ethernet switch. The front RealSense
+D435i is on the Jetson's USB 3; its two infrared images and its IMU are used. On the Jetson it runs:
 
-Visual-inertial odometry on board the Holybro PX4 Vision Autonomy Development Kit. It runs
-[OpenVINS](https://github.com/rpng/open_vins) v2.7 (MSCKF filter, KLT front end, CPU only) live on the kit's companion
-computer with its front RealSense D435i. The camera's two infrared images and its IMU are used. Everything runs on
-board; by default nothing goes over the Wi-Fi.
+- **VIO**: [OpenVINS](https://github.com/rpng/open_vins) v2.7 (MSCKF filter, KLT front end, CPU) or **LET-VINS**
+  ([LET-NET2](https://github.com/linyicheng1/LET-NET2)'s features on the GPU through ONNX Runtime, with VINS-Fusion's
+  back end), chosen with `vio:=openvins|letvins`. The camera pose, the status line, the bag, the mocap GT, the GNSS and
+  the replays are the same for both.
+- **PX4 over uXRCE-DDS**: the agent, over the baseboard's Ethernet, and the offboard tests of `px4_offboard_tests`:
+  hover, cmd_vel velocity teleop, and body rates + thrust. They fly outdoors on PX4's own GPS. The VIO rides along:
+  it isn't fed to PX4.
 
 | | |
 |---|---|
-| Companion | UP Core: Intel Atom x5-Z8350 (4 cores), 4 GB RAM, no GPU |
-| OS / ROS | Ubuntu 22.04, ROS 2 Humble (native) |
+| Flight controller | Pixhawk 6X on the Pixhawk Jetson Baseboard, PX4 v1.17.0 |
+| Companion | Jetson Orin Nano (PX4's page for the baseboard says 4 GB; `free -h` tells), JetPack 6.2 |
+| OS / ROS | Ubuntu 22.04, ROS 2 Humble, native |
 | Camera | Intel RealSense D435i, front: infra1 + infra2 640x360 at 15 Hz, IMU at ~200 Hz, IR projector off |
-| Laptop | edits this repository and copies it to the companion over the `pixhawk4` Wi-Fi (companion `192.168.4.2`) |
+| GPU | LET-NET2 through ONNX Runtime 1.22 with its CUDA provider, built on the Jetson for the Orin's GPU (sm_87) |
+| PX4 link | uXRCE-DDS over the baseboard's switch: Jetson 10.41.10.1, PX4 10.41.10.2, UDP 8888, ROS domain 10 |
+| Local position | PX4's EKF on the kit's GPS, outdoors |
+| Laptop | QGC, the keyboards of the teleop tests, the mocap client; copies of the runs, replays and plots |
 
-It follows the Jackal's OpenVINS setup ([vins_visual_inertial_odometry](https://github.com/AnishShr/vins_visual_inertial_odometry),
-ROS Noetic):
-- the same stock front end and filter;
-- static calibration: the driver's factory intrinsics and extrinsics, plus the Kalibr time offset;
-- the config is written from the live camera at each start.
-
-It is ported to ROS 2 and adjusted for a drone and a slow CPU.
+**Status (2026-12-10):** written; nothing has run on the X650 or on a Jetson yet. Built and replayed in the laptop's
+Humble container (x86): "What has been checked", "Not tested / open".
 
 ## What runs
 
@@ -36,28 +33,28 @@ It is ported to ROS 2 and adjusted for a drone and a slow CPU.
 | `holybro_vio.launch.py` | the camera and the VIO (`vio:=openvins` or `letvins`) (+ `gnss.launch.py` with `gnss:=true`), from one YAML |
 | `realsense.launch.py` | `realsense2_camera_node`: infra1 + infra2, fixed exposure 6000 us, projector off; IMU united at ~200 Hz |
 | `openvins.launch.py` | `openvins_start.py` → `run_subscribe_msckf`; `vio_pose.py`; `gt_pose.py` (`ground_truth:=mocap`); `ros2 bag record` |
-| `letvins.launch.py` | (jetson_x650) the same with `letvins_start.py` → `let_vins_node` (LET-VINS) |
-| `gnss.launch.py` | `gnss_fix.py`: the UM982 RTK GNSS on the companion's USB → `/gps/fix` (gps_msgs/GPSFix) |
+| `letvins.launch.py` | the same with `letvins_start.py` → `let_vins_node` (LET-VINS) |
+| `gnss.launch.py` | `gnss_fix.py`: a UM982 RTK GNSS on the Jetson's USB → `/gps/fix` (gps_msgs/GPSFix) |
 | `replay.launch.py` | the same, fed from a recorded run's bag instead of the camera (`replay_play.py` → `ros2 bag play`); `vio:=` |
-| px4_offboard_tests | (jetson_x650) `agent.launch.py` (PX4's uXRCE-DDS agent) and the offboard tests: JETSON_X650.md |
+| `px4_offboard_tests` | `agent.launch.py` (PX4's uXRCE-DDS agent) and the offboard tests ("Offboard tests") |
 
 - `openvins_start.py` waits for the camera (camera_info, images, IMU, `/tf_static`). It writes
   `<run_dir>/openvins/` from `config/openvins/` and the camera's calibration, then becomes OpenVINS's node
   (`/ov_msckf/...`).
-- (jetson_x650) `letvins_start.py` does the same for LET-VINS: `<run_dir>/letvins/` from `config/letvins/`, then
-  `let_vins_node` (`/let_vins_estimator/...`).
-- `vio_pose.py` turns OpenVINS's (or LET-VINS's) IMU pose into the **VIO camera pose** (`/holybro_vio/camera_pose`).
-  It hangs the camera driver's static TF tree under OpenVINS's world frame `global` (`/tf` `global` → `camera_link`:
-  one tree), and prints one status line per second.
+- `letvins_start.py` does the same for LET-VINS: `<run_dir>/letvins/` from `config/letvins/`, then `let_vins_node`
+  (`/let_vins_estimator/...`).
+- `vio_pose.py` turns the estimator's IMU pose into the **VIO camera pose** (`/holybro_vio/camera_pose`). It hangs
+  the camera driver's static TF tree under the VIO's world frame `global` (`/tf` `global` → `camera_link`: one
+  tree), and prints one status line per second.
 - `gt_pose.py` (only with `ground_truth:=mocap`) turns the mocap's pose of the drone into the **GT camera pose**
-  (`/holybro_vio/gt_camera_pose`). It places it on the VIO's first camera pose, so both start at the same pose (see
-  "Ground truth from mocap").
-- `gnss_fix.py` (`gnss.launch.py`, or `gnss:=true`) reads the dual-antenna UM982 on the companion's USB and publishes
-  its position (RTK with corrections) and heading on `/gps/fix` (see "RTK GNSS").
+  (`/holybro_vio/gt_camera_pose`). It places it on the VIO's first camera pose, so both start at the same pose
+  ("Ground truth from mocap").
+- `gnss_fix.py` (`gnss.launch.py`, or `gnss:=true`) reads a dual-antenna UM982 on the Jetson's USB and publishes its
+  position (RTK with corrections) and heading on `/gps/fix` ("RTK GNSS"). PX4 keeps its own GPS.
 - The bag records the VIO poses by default (`record:=poses`). `record:=all` adds the input (images, IMU) for replays
-  through estimators, and `record:=none` records nothing. `gnss:=true` adds `/gps/fix`.
-- `replay.launch.py` runs OpenVINS again on such a run, with the current settings and at any speed (see "Replay a run
-  through OpenVINS").
+  through either estimator, and `record:=none` records nothing. `gnss:=true` adds `/gps/fix`.
+- `replay.launch.py` runs OpenVINS or LET-VINS again on such a run, with the current settings and at any speed
+  ("Replay a run through the VIO").
 - No text files are written: what a run produces is in its bag, to replay and view in rviz (`config/view.rviz`) or a
   plotter of your own.
 
@@ -65,177 +62,224 @@ It is ported to ROS 2 and adjusted for a drone and a slow CPU.
 
 - `ros2_ws/src/holybro_vio/`: this repository's ROS 2 package:
   - `launch/`
-  - `config/holybro_vio.yaml`: DDS, camera, which cameras OpenVINS uses, the camera pose, files, the bag, replays,
+  - `config/holybro_vio.yaml`: DDS, camera, which cameras the VIO uses, the camera pose, files, the bag, replays,
     the mocap GT, the GNSS
-  - `config/openvins/`: OpenVINS's own tuning
+  - `config/openvins/`: OpenVINS's own tuning; `config/letvins/vins_settings.yaml`: LET-VINS's (VINS-Fusion's)
   - `config/view.rviz`: rviz view of the VIO poses and the GT (a replayed bag, or live)
-  - `scripts/`
-  - `patches/`
-- `ros2_ws/src/open_vins`: git submodule, rpng/open_vins v2.7 (93adc24), with `patches/openvins_drone_live.patch`
-  applied by `setup_workspace.py sources`.
-- (jetson_x650) `ros2_ws/src/LET-NET2` (+ `patches/letvins_*.patch`, `models/letnet2_desc.onnx`,
-  `config/letvins/`), `ros2_ws/src/px4_msgs` (release/1.17), `ros2_ws/src/px4_offboard_tests`,
-  `third_party/Micro-XRCE-DDS-Agent`: JETSON_X650.md "What's new on this branch".
-- `setup.yaml` + `setup_workspace.py`: the setup steps `sources | sync` on the laptop and `check | build` on the
-  companion, with `--dry-run`.
-- `data/` (runs, bags, on the companion) is not in git.
+  - `config/fastdds_laptop.xml`: the laptop's DDS profile ("DDS")
+  - `scripts/`, `patches/`, `models/letnet2_desc.onnx` (LET-NET2's published weights as ONNX)
+- `ros2_ws/src/open_vins`: git submodule, rpng/open_vins v2.7 (93adc24), with `patches/openvins_drone_live.patch`.
+- `ros2_ws/src/LET-NET2`: git submodule, linyicheng1/LET-NET2 4713802, with `patches/letvins_ros2.patch` (the ROS 2
+  port) and `patches/letvins_jetson.patch` (camera_models as an ament package, the ONNX Runtime path + RPATH, no
+  result file, `publish_tf`/`publish_path`/`max_image_queue`).
+- `ros2_ws/src/px4_msgs`: git submodule, PX4/px4_msgs `release/1.17` (the firmware must be v1.17).
+- `ros2_ws/src/px4_offboard_tests`: the offboard tests with the X650's configs and `agent.launch.py`.
+- `third_party/Micro-XRCE-DDS-Agent`: git submodule, eProsima v2.4.3, built outside the workspace (the `agent` step).
+- `setup.yaml` + `setup_workspace.py`: the setup steps `sources | sync | check | onnxruntime | agent | build`, with
+  `--dry-run`.
+- `tools/`: on the laptop: the mocap client (`mocap_laptop.launch.py`), `plot_vio_gt.py`.
+- `docker/`: a Humble image to build and replay off the Jetson, on an x86 computer with an NVIDIA GPU ("Docker").
+- `data/` (runs, bags) is not in git.
 
-## Installation
+## The Jetson (once)
 
-The companion has no internet as a rule, so the sources are prepared on the laptop and copied over. Only OpenVINS's
-three packages go across (~2 MB rather than ~400 MB). Steps 1-3 are done once, and step 1's `sync` again after every
-change.
+1. **JetPack 6.2** (Ubuntu 22.04, CUDA 12.6, cuDNN 9), flashed with NVIDIA's SDK Manager or the baseboard's image
+   (Holybro's docs). Then `sudo apt install nvidia-jetpack` if CUDA isn't there (`/usr/local/cuda/bin/nvcc`).
+   Highest power mode: `sudo nvpmodel -q` shows it; JetPack 6.2 adds MAXN SUPER on the Orin Nano.
+2. **ROS 2 Humble** from apt (`ros-humble-ros-base`), as on any Ubuntu 22.04 arm64.
+3. **OpenCV**: keep Ubuntu's 4.5 (`libopencv-dev`), which `ros-humble-cv-bridge` is built against. If JetPack's
+   OpenCV 4.8 (`nvidia-opencv`) is installed too, `check` warns: let_vins would mix two OpenCVs. Remove it
+   (`sudo apt purge nvidia-opencv 'libopencv*' 'opencv-*'`), then
+   `sudo apt install libopencv-dev python3-opencv ros-humble-cv-bridge`.
+4. **Memory and swap.** PX4's page for the baseboard says it comes with the Orin Nano **4 GB** (or the Orin NX
+   16 GB): check with `free -h`. setup.yaml's job counts are for 8 GB. On 4 GB use `--parallel 1` in
+   `onnxruntime.build_args`, `agent.jobs` 2 and `colcon.jobs` 1, and 16 GB of swap. The ONNX Runtime build needs more
+   than 8 GB, so add swap before it (8 GB on the 8 GB module):
+   `sudo fallocate -l 8G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile`.
+   A `Killed signal terminated program cc1plus` (or nvcc's) in a build is the memory: fewer jobs, more swap.
+5. **The laptop and the Jetson.** The laptop reaches the Jetson by ssh, over a network they share (the Jetson's
+   Wi-Fi, or a cable on the bench): `ssh <user>@<jetson>` below. The Jetson needs internet for the setup (apt, the
+   ONNX Runtime and agent builds). Builds and runs go inside **tmux** on the Jetson, so a dropped connection only ends
+   the ssh session, not the build or the run:
 
-### Before you start
+   | to | do |
+   |---|---|
+   | start a session | `tmux new -s <name>` |
+   | leave it running (detach) | Ctrl-b, then d |
+   | come back to it | `tmux attach -t <name>` (`tmux ls` lists the sessions) |
+   | open a second window | Ctrl-b, then c |
+   | switch windows | Ctrl-b, then n |
+   | scroll back | Ctrl-b, then [ ; arrow keys or PgUp; q to stop |
 
-- **Wi-Fi:** the laptop is on the `pixhawk4` Wi-Fi with its static address `192.168.4.200`. NetworkManager sometimes
-  falls back to `eduroam`, so check the network first:
+6. **The repository and the build**, on the Jetson itself:
+
+   ```bash
+   git clone -b jetson_x650 https://github.com/AnishShr/holybro_vio.git ~/holybro_vio && cd ~/holybro_vio
+   ./setup_workspace.py --config setup.yaml sources   # submodules, patches, the LET-NET2 model
+   ./setup_workspace.py --config setup.yaml check     # what is missing (prints the apt command), OpenCV, CUDA
+   tmux new -s build                                  # the builds take hours
+   ./setup_workspace.py --config setup.yaml onnxruntime agent build
+   ```
+
+   - **`sources`** initialises the submodules at their pinned commits, applies the patches and copies the LET-NET2
+     model in. Expect `... patch(es) applied` the first time and `patched already` after that. If a patch has changed
+     since a submodule was patched, `sources` stops and prints the command that resets the submodule; run it, then
+     `sources` again, and `build` again (a patch change needs a rebuild).
+   - **`check`** installs nothing. It reports the apt packages that are missing (as one `sudo apt install ...` line),
+     the Python modules it can't import, the RealSense udev rules, OpenCV's version, CUDA and cuDNN, whether ONNX
+     Runtime and the agent are installed, and the memory, swap and cores. Install what it lists and run it again
+     until it passes.
+   - **`onnxruntime`** (once, hours, ~10 GB in `~/onnxruntime_src`) builds ONNX Runtime v1.22.0 with its CUDA
+     provider for the Orin's GPU (sm_87) into `~/onnxruntime`. There is no published C++ build of it for the Jetson.
+     It needs CMake 3.28 or newer: `pip3 install --user "cmake>=3.28,<4"`.
+   - **`agent`** (once, ~30 min) builds PX4's uXRCE-DDS agent with its own Fast-DDS into `~/microxrcedds_agent`. It
+     isn't built in the colcon workspace: there it would use Humble's Fast-CDR 1.0, and v2.4.3 needs 2.
+   - **`build`**: `colcon build --packages-up-to holybro_vio let_vins px4_offboard_tests` (and what they need), 3
+     jobs (`colcon.jobs`; 1-2 on the 4 GB module). **Done:** `Summary: 8 packages finished`, then
+     `[setup] built; in each terminal: source .../install/setup.bash`. Any other error: copy the first error message
+     (scroll back in tmux) and stop there.
+   - Detach from tmux during the builds (Ctrl-b, then d) and come back with `tmux attach -t build`. `onnxruntime` and
+     `agent` skip once installed. Each step has `--dry-run`.
+   - A rebuild is needed after changes to a submodule or a patch, and after a new file in the package (a new script,
+     launch or config file) or a change to its `CMakeLists.txt`. Edits to existing launch, config and script files
+     need none (`--symlink-install`).
+   - Or prepare the sources on the laptop and copy them over: set `companion.ssh` in setup.yaml to `<user>@<jetson>`,
+     then `./setup_workspace.py --config setup.yaml sources sync` on the laptop and `check onnxruntime agent build` on
+     the Jetson. `sync` rsyncs the repository without `.git`, OpenVINS's data and docs and LET-NET2's unbuilt parts,
+     and leaves the Jetson's `build/`, `install/`, `log/` and `data/` alone; it overwrites edits made on the Jetson.
+
+7. **RealSense**: `ros-humble-realsense2-camera` (in `check`'s list) and the udev rules. Without the rules the driver
+   starts but the IMU fails with `Permission denied`; `check` warns and says how to install them (the laptop's
+   `/lib/udev/rules.d/60-librealsense2-udev-rules.rules` into `/etc/udev/rules.d/`, then
+   `sudo udevadm control --reload-rules && sudo udevadm trigger`, and replug the camera). On the Jetson, apt's
+   librealsense uses its RSUSB backend: check the IMU first ("Step 1. Camera alone"), and if it doesn't come, that is
+   the first suspect.
+
+## PX4 (Pixhawk 6X)
+
+Flash **PX4 v1.17.0** (QGC: Vehicle Setup > Firmware). px4_msgs is release/1.17: the message definitions must match
+the firmware's.
+
+**uXRCE-DDS over the baseboard's Ethernet.** The values are from PX4's docs for the Jetson baseboard; check them
+there for your board revision.
+
+| Parameter | Value | |
+|---|---|---|
+| `UXRCE_DDS_CFG` | 1000 | Ethernet |
+| `UXRCE_DDS_AG_IP` | 170461697 | 10.41.10.1, the Jetson (int32 of the address) |
+| `UXRCE_DDS_PRT` | 8888 | `agent.yaml udp_port` |
+| `UXRCE_DDS_DOM_ID` | 10 | the ROS 2 domain (`holybro_vio.yaml dds.domain_id`) |
+| `MAV_2_CONFIG` | 0 | MAVLink off the Ethernet port, so uXRCE-DDS can use it (PX4's baseboard docs) |
+
+PX4's own address on the switch is 10.41.10.2. The Jetson's Ethernet interface to the switch needs 10.41.10.1/24
+(`ip link` names it; NetworkManager):
+
+```bash
+sudo nmcli con add type ethernet ifname <interface> con-name px4 ipv4.method manual ipv4.addresses 10.41.10.1/24
+sudo nmcli con up px4
+ping 10.41.10.2        # the Pixhawk must be powered: the switch is on its side
+```
+
+Serial instead (TELEM2 to the Jetson's UART): `MAV_1_CONFIG` 0 (MAVLink off TELEM2), `UXRCE_DDS_CFG` 102,
+`SER_TEL2_BAUD` 921600, and in `agent.yaml` `transport: serial` (`/dev/ttyTHS1`, user in the `dialout` group).
+
+```bash
+source ~/holybro_vio/ros2_ws/install/setup.bash
+ros2 launch px4_offboard_tests agent.launch.py           # leave it running; "session established" = PX4 connected
+# another terminal
+export ROS_DOMAIN_ID=10
+ros2 topic list | grep fmu
+ros2 topic echo --once /fmu/out/vehicle_status_v1
+```
+
+**Safety parameters:**
+
+| Parameter | Value | Why |
+|---|---|---|
+| `COM_RC_IN_MODE` | 0 | RC only; QGC's virtual joystick can otherwise lock out the RC's switches |
+| `COM_RC_OVERRIDE` | 3 | sticks take over from Offboard |
+| `COM_OF_LOSS_T` | 0.5 | Offboard loss → `COM_OBL_RC_ACT` sooner (default 1 s); for the rate tests |
+| `COM_OBL_RC_ACT` | Position | after an Offboard loss, with RC |
+| `NAV_RCL_ACT` | Return (default) or Land | Return needs the GPS, which these tests fly on |
+| kill switch | on the RC | flipping it back within `COM_KILL_DISARM` restarts the motors |
+
+**The local position: GPS.** Every offboard test needs PX4's local position to be valid (Offboard is refused
+without it; the tools wait for `xy_valid` and `z_valid`). On the X650 it comes from the kit's GPS (on GPS1),
+outdoors. PX4 v1.17's defaults already use it, so there is nothing to set: `EKF2_GPS_CTRL` 7 (position, altitude,
+velocity) and `EKF2_HGT_REF` 1 (GPS height, with the barometer fused too).
+
+- Calibrate the compass (QGC: Vehicle Setup > Sensors) away from metal: GPS fusion needs the heading.
+- After power-on, PX4 starts using the GPS once its checks have passed for 10 s (`EKF2_REQ_GPS_H`; at least 6
+  satellites, `EKF2_REQ_NSATS`, and EPH at most 3 m, `EKF2_REQ_EPH`). Check from the Jetson (agent running):
+
   ```bash
-  nmcli -t -f active,ssid dev wifi | grep '^yes'      # must print yes:pixhawk4
-  ping -c 3 192.168.4.2                               # the companion answers
+  ros2 topic echo --once /fmu/out/vehicle_gps_position      # fix_type 3 or more, satellites_used, eph
+  ros2 topic echo --once /fmu/out/vehicle_local_position_v1  # xy_valid: true, z_valid: true
   ```
-- **ssh:** `ssh robot@192.168.4.2` logs in. Every `ssh`, `scp` and `rsync` to the companion asks for the `robot`
-  password. If ping answers but ssh is refused, look for an address clash: `ip -br addr` on the laptop must not show
-  `192.168.4.2`.
-- **tmux on the companion:** the build and every run go inside tmux. A Wi-Fi drop then only ends the ssh session,
-  not the build or the run. `check` (step 2) lists tmux if it is missing.
 
-  | to | do |
-  |---|---|
-  | start a session | `tmux new -s <name>` |
-  | leave it running (detach) | Ctrl-b, then d |
-  | come back to it | `tmux attach -t <name>` (`tmux ls` lists the sessions) |
-  | open a second window | Ctrl-b, then c |
-  | switch windows | Ctrl-b, then n |
-  | scroll back | Ctrl-b, then [ ; arrow keys or PgUp; q to stop |
+- **Power the X650 on at the take-off spot, on the ground.** PX4's local origin is where it first had a GPS fix, and it
+  stays there until PX4 reboots. Most tools measure from the take-off point and don't mind. `vel_to_rates` measures
+  its height band and fence from the origin: if the drone was carried after power-on, they are off by that much.
+- GPS without RTK wanders, by up to a metre or so over a test. The abort limits and fences act on PX4's estimate, so
+  the drone itself can be that far from where PX4 places it: keep the field clear beyond the fence, and watch the
+  height on the low hovers (`hover_test` takes off to 1 m).
 
-### Step 1. Laptop: prepare the sources and copy them to the companion
+Indoors (no GPS) PX4 would need an external position instead (mocap or the VIO into
+`/fmu/in/vehicle_visual_odometry`); this branch doesn't send one. Indoors, fly by RC in a mode that needs no position
+(Stabilized, Altitude), and no offboard tests.
 
-```bash
-git clone --recursive git@github.com:AnishShr/holybro_vio.git ~/holybro_vio    # only if it isn't cloned yet
-cd ~/holybro_vio
-./setup_workspace.py --config setup.yaml sources sync
-```
+## Hover thrust (before any rate flight)
 
-- **`sources`** initialises the OpenVINS submodule at v2.7 and applies `openvins_drone_live.patch`. Expect
-  `ros2_ws/src/open_vins: 1 patch(es) applied` the first time, and `patched already` after that.
-  - If the patch has changed since this clone's submodule was patched, `sources` stops and prints the command that
-    resets the submodule; run it, then `sources sync` again.
-  - After a patch change the companion has to build again (step 3): `sync` alone keeps the old OpenVINS.
-- **`sync`** rsyncs the repository to `robot@192.168.4.2:holybro_vio/` (`companion` in `setup.yaml`) and ends with
-  rsync's statistics.
-  - A file whose content changed gets the companion's time when it arrives, so the next `build` sees it as new. (A
-    copy with the laptop's times could look older than the companion's last build, and the build would skip it.)
-  - It leaves out `.git` and OpenVINS's data, evaluation and docs.
-  - On the companion it leaves `build/`, `install/`, `log/` and `data/` alone.
-- `--dry-run` before the steps prints the commands without running them.
-- Edit files on the laptop only, then `sync` again. A `sync` overwrites changes made on the companion.
-- If `sync` says `bash: rsync: command not found`, rsync is missing on the companion. Install it as in step 2
-  (`sudo apt install rsync`, with the internet shared), then `sync` again.
+The rate tools rate_hover_test, rate_teleop and vel_to_rates fly with their own controller and need the X650's
+normalized hover thrust; rate_manual's keyboard rate_keys starts its thrust there. Their configs hold
+`hover_thrust: SET-ME`, and they (rate_keys for rate_manual) refuse to start until it is a number. Measure it:
 
-### Step 2. Companion: system packages and the RealSense udev rules
+1. Fly a Position-mode hover with the RC, ~30 s, with the battery and payload of the tests (the first flight, step 5
+   below, can be it).
+2. During the hover, QGC > Analyze Tools > MAVLink Console: `listener hover_thrust_estimate`, or afterwards the
+   log's `hover_thrust_estimate.hover_thrust` (Flight Review, PlotJuggler).
+3. Put it in `controller.params.hover_thrust` of `rate_hover_test.yaml`, `rate_teleop.yaml`, `vel_to_rates.yaml`,
+   and in `keys.hover_thrust` of `rate_manual.yaml` (px4_offboard_tests' `config/`).
 
-```bash
-ssh robot@192.168.4.2
-cd ~/holybro_vio
-./setup_workspace.py --config setup.yaml check
-```
+In SITL a value 0.14 too low made the drone sink 0.31 m after the handover; `rate_hover_test` prints the mean thrust
+of each segment: if the hover's differs, use that.
 
-`check` reports four things:
-- the apt packages that are missing, as one `sudo apt install ...` line;
-- the Python modules it can't import;
-- whether the RealSense udev rules are there;
-- the memory, swap and core count.
-
-Nothing is installed by `check` itself.
-
-**If packages are missing:** the companion needs internet for apt, which the laptop shares only while you need it.
-
-```bash
-# laptop, a second terminal
-~/companion_internet/companion_internet.sh up
-# companion
-sudo apt update
-sudo apt install <the packages check printed>
-./setup_workspace.py --config setup.yaml check     # run it again until it passes
-# laptop
-~/companion_internet/companion_internet.sh down
-```
-
-`companion_internet.sh status` shows both sides if apt can't reach the internet.
-
-**If `check` warns that there are no RealSense udev rules:** without them the driver starts, but the IMU fails with
-`Permission denied`. Copy the laptop's rules over:
-
-```bash
-# laptop
-scp /lib/udev/rules.d/60-librealsense2-udev-rules.rules robot@192.168.4.2:/tmp/
-# companion
-sudo cp /tmp/60-librealsense2-udev-rules.rules /etc/udev/rules.d/
-sudo udevadm control --reload-rules && sudo udevadm trigger
-```
-
-Then unplug the D435i and plug it back in, into the companion's **USB 3** port.
-
-### Step 3. Companion: build
-
-```bash
-tmux new -s build
-cd ~/holybro_vio
-./setup_workspace.py --config setup.yaml build
-```
-
-- It runs `colcon build --packages-up-to holybro_vio` with `MAKEFLAGS=-j2`, which builds ov_core, ov_init, ov_msckf
-  and holybro_vio.
-- On the Atom this takes an hour or more. Detach (Ctrl-b, then d) and come back with `tmux attach -t build`.
-- **Done:** `Summary: 4 packages finished`, then `[setup] built; in each terminal: source .../install/setup.bash`.
-- **`Killed signal terminated program cc1plus`:** the build ran out of the 4 GB of memory. Set `colcon.jobs: 1` in
-  `setup.yaml` on the laptop, `sync`, and run `build` again; it continues where it stopped.
-- **Any other error:** copy the first error message (scroll back in tmux) and stop there.
-- A rebuild is needed after changes to OpenVINS or the patch, and after a new file in the package (a new script,
-  launch or config file) or a change to its `CMakeLists.txt`. Changes to existing files need only a `sync`.
-
-## Testing on the drone, step by step
+## Testing on the X650, step by step
 
 Go in this order and only move on when the step before looks right. Each step separates one possible cause from the
 others:
-- **step 4:** the camera alone;
-- **step 5:** OpenVINS starting, with the drone still;
-- **step 6:** OpenVINS while moving, which is the real CPU load, with a full bag to replay on the laptop;
-- **step 8:** propeller vibration, in flight with RC only;
-- **step 9:** the CPU shared with the teleop.
+- **step 1:** the camera alone, on the Jetson's USB;
+- **step 2:** the VIO starting, with the drone still: OpenVINS, then LET-VINS (ONNX Runtime and the GPU);
+- **step 3:** the VIO while moving, which is the real load, with a full bag to replay on the laptop;
+- **step 5:** propeller vibration, outdoors, in flight with RC only;
+- **step 6:** the Jetson shared with the agent and the offboard tests.
 
-OpenVINS doesn't feed PX4 (yet), so in steps 8 and 9 it only rides along. PX4 flies on its own estimator.
-
-Steps 4-6 and 8-9 run on the companion, over ssh, inside tmux. In every new shell there, first:
+The steps run on the Jetson, over ssh, inside tmux. In every new shell there, first:
 
 ```bash
 source ~/holybro_vio/ros2_ws/install/setup.bash
 ```
 
-**If the UM982 RTK GNSS is plugged in** (the companion's USB 2.0 port; outdoors, as it needs the sky):
-1. Set it up once: its packages, `gnss: port` and `heading_offset` in `holybro_vio.yaml` ("RTK GNSS" below).
-2. Check it alone with `ros2 launch holybro_vio gnss.launch.py`: its status line should reach RTK_FIXED with the
-   corrections forwarded from QGC.
-3. Then add `gnss:=true` to the launches of steps 5, 6, 8 and 9, and the run's bag holds `/gps/fix` too.
+With a UM982 RTK GNSS on the Jetson's USB (outdoors, as it needs the sky): set it up once ("RTK GNSS"), check it
+alone with `ros2 launch holybro_vio gnss.launch.py` (its status line should reach RTK_FIXED with the corrections
+forwarded from QGC), then add `gnss:=true` to the launches of steps 2, 3, 5 and 6. Without `gnss:=true` the receiver
+isn't read, plugged in or not.
 
-Without `gnss:=true` the receiver isn't read, plugged in or not.
-
-### Step 4. Camera alone (bench)
+### Step 1. Camera alone (bench)
 
 ```bash
 tmux new -s vio
-pgrep -af realsense          # must print nothing: another driver (e.g. an old realsense_wifi launch) would hold the camera
+pgrep -af realsense          # must print nothing: another driver would hold the camera
 source ~/holybro_vio/ros2_ws/install/setup.bash
 ros2 launch holybro_vio realsense.launch.py
 ```
 
 **In its log, check:**
-- `Device USB type: 3.x`. If it says 2.x, the camera is on a USB 2 port or cable: move it to the USB 3 port.
+- `Device USB type: 3.x`. If it says 2.x, the camera is on a USB 2 port or cable: move it to a USB 3 port.
 - `RealSense Node Is Up!`
 - No warning about `depth_module.infra_profile`. If 640x360 at 15 Hz isn't accepted, the driver falls back to another
   profile.
-- No `Permission denied` (step 2's udev rules).
+- No `Permission denied` (the udev rules, "The Jetson" item 7).
 
 **Check the rates** in a second tmux window (Ctrl-b, then c):
 
@@ -248,65 +292,83 @@ ros2 topic hz /camera/infra1/camera_info         # about 15: one per image; Ctrl
 ros2 topic hz /camera/infra2/camera_info         # about 15; Ctrl-C
 ```
 
-Then stop the camera with Ctrl-C in window 1 (Ctrl-b, then n switches windows).
+No IMU, or an IMU far from 200 Hz, with the images fine: apt's librealsense (RSUSB backend) on the Jetson is the first
+suspect. Then stop the camera with Ctrl-C in window 1 (Ctrl-b, then n switches windows).
 
-### Step 5. Bench test: OpenVINS with the drone still (motors off)
+### Step 2. Bench test: the VIO with the drone still (motors off)
 
-The drone stands on the table and nobody touches it. The run records its VIO poses to
-`~/holybro_vio/data/bench_1/bag` (the default, `record:=poses`).
+The drone stands on the table and nobody touches it. Each run records its VIO poses to `~/holybro_vio/data/<run>/bag`
+(the default, `record:=poses`). First OpenVINS:
 
 ```bash
-ros2 launch holybro_vio holybro_vio.launch.py run:=bench_1
+ros2 launch holybro_vio holybro_vio.launch.py run:=bench_ov_1
 ```
 
 **What should come, in order:**
-1. The camera driver's start-up (as in step 4).
+1. The camera driver's start-up (as in step 1).
 2. `openvins_start: waiting for /camera/infra1/camera_info, ...`, then `all there after ... s`.
 3. `openvins_start: /camera/infra1/image_rect_raw: 640x360, fx ...`: fx about 318 at 640x360. Then the same for
    infra2 and `stereo: infra2 at (0.0500, ...) m from infra1`.
-4. `openvins_start: wrote .../bench_1/openvins (stereo, ..., td 0.004104 s)` and `starting ...run_subscribe_msckf`.
+4. `openvins_start: wrote .../bench_ov_1/openvins (stereo, ..., td 0.004104 s)` and `starting ...run_subscribe_msckf`.
 5. `[vio_pose] no pose yet (...)` every few seconds until OpenVINS has initialised. That should take a few seconds
-   with the drone still. From then on the poses come while it stands still (the patch's change 3; stock OpenVINS
-   publishes nothing until the drone first moves).
+   with the drone still. From then on the poses come while it stands still (the patch's change 3).
 6. `[vio_pose] cam0 at (...) m in the IMU frame`: the left infrared camera's offset from the IMU, about 1-2 cm.
 7. Then one line per second, e.g. `[vio_pose] 15.0 Hz, delay 48 ms (max 71), camera at (0.01, 0.00, -0.01) m, ...`.
 
-**Let it run for 60 s.** In a second tmux window, look at the CPU:
+**Let it run for 60 s.** In a second tmux window, look at the load:
 
 ```bash
-top          # press 1 to show each core; note %CPU of realsense2_camera_node and run_subscribe_msckf, and %id (idle); q quits
+top          # press 1 to show each core; note %CPU of realsense2_camera_node and run_subscribe_msckf; q quits
+tegrastats   # JetPack's: RAM, each core's load, GR3D_FREQ (the GPU's); Ctrl-C
 ```
 
-Then stop the launch with Ctrl-C in window 1.
+Then stop the launch with Ctrl-C in window 1, and do the same with LET-VINS:
 
-**What to note:**
-- Hz: about 15.
+```bash
+ros2 launch holybro_vio holybro_vio.launch.py vio:=letvins run:=bench_let_1
+```
+
+- `letvins_start` waits for and reads the camera the same way, then `wrote .../bench_let_1/letvins (stereo, front
+  end let, ...)` and `starting ...let_vins_node`.
+- let_vins_node loads LET-NET2 and runs it once before it subscribes; wait for `subscribed: IMU ..., images ...`. On
+  the laptop that first run took 37 s (CUDA compiling kernels for its GPU, which ONNX Runtime 1.22 has none for); the
+  Jetson's build is for its own GPU, so it should be shorter. `vio_pose` says "no pose yet" until then.
+- Then `[vio_pose] 7.5 Hz, ...`: LET-VINS's back end solves every second image of the 15 Hz camera
+  (`multiple_thread 1`), and `std -` (it publishes no covariance).
+- In `tegrastats`, GR3D_FREQ shows the GPU working.
+
+**What to note**, for both:
+- Hz: about 15 (OpenVINS), 7.5 (LET-VINS).
 - delay: steady, not climbing.
-- Any `[holybro_vio]: the update is slower than the camera` warnings.
+- Warnings that the estimator is slower than the camera: OpenVINS's `[holybro_vio]: the update is slower than the
+  camera`, LET-VINS's `images dropped in 5 s: the front end is slower than the camera`.
 - `camera at (...)` should stay where it starts, within a cm or two of (0, 0, 0): the origin is the IMU's position
-  at initialisation, and the camera sits next to it. While the drone hasn't moved, the zero-velocity update holds it
-  there.
+  at initialisation, and the camera sits next to it.
+- `top` and `tegrastats` while each runs.
 
-That zero-velocity update also skips OpenVINS's feature update. So the CPU load here is **lower** than in motion;
-step 6 shows the real load.
+For OpenVINS the zero-velocity update holds the estimate while the drone hasn't moved, and it also skips OpenVINS's
+feature update. So its load here is **lower** than in motion; step 3 shows the real load.
 
 **If no pose ever comes:**
-- `openvins_start` still waiting for something means the camera topics aren't there (go back to step 4).
-- `openvins_start` stopping with a message: send me that message (Ctrl-b, then [ scrolls back in tmux).
-- OpenVINS running but no pose: the drone must be completely still for ~2 s. Even a hand resting on it can be too
-  much.
-- Poses only once the drone is moved (or the motors start): the companion's OpenVINS was built without the patch's
-  change 3. `sources sync` on the laptop, then `build` on the companion (steps 1 and 3).
+- The start script still waiting for something means the camera topics aren't there (go back to step 1).
+- The start script stopping with a message: send me that message (Ctrl-b, then [ scrolls back in tmux).
+- LET-VINS without `subscribed:`: it is still loading or warming up LET-NET2, or ONNX Runtime failed (its error is in
+  the log; `let_device: cpu` in `holybro_vio.yaml` tells whether the CUDA provider is the cause).
+- The estimator running but no pose: the drone must be completely still for ~2 s. Even a hand resting on it can be
+  too much.
 
-### Step 6. Hand-held bag: OpenVINS moving, recorded
+### Step 3. Hand-held bag: the VIO moving, recorded
 
 Put a tape mark on the floor or table where the drone stands, so it can go back to exactly the same spot. A walk of
 60-90 s records about 0.5-0.6 GB (about 7 MB/s): check that there is at least 1 GB free.
 
 ```bash
 df -h ~
-ros2 launch holybro_vio holybro_vio.launch.py record:=all run:=handheld_1
+ros2 launch holybro_vio holybro_vio.launch.py record:=all run:=handheld_1      # add vio:=letvins for LET-VINS
 ```
+
+`record:=all` records the camera's input too, so the run can be replayed through either estimator afterwards
+("Replay a run through the VIO"): one walk tests both.
 
 1. Leave the drone on the mark until the `[vio_pose] ... Hz` lines appear, then 5 s more.
 2. Pick it up and walk for 60-90 s at walking pace:
@@ -317,84 +379,104 @@ ros2 launch holybro_vio holybro_vio.launch.py record:=all run:=handheld_1
 4. Stop with Ctrl-C.
 
 **What to note:**
-- The last status line. Its `camera at (...)` is the end point; the true end point is the start point (step 5's
+- The last status line. Its `camera at (...)` is the end point; the true end point is the start point (step 2's
   value), so its distance from there is the drift over the walk. The bag has it too.
 - How Hz and delay behaved while walking (scroll back in tmux: Ctrl-b, then [).
-- Any `image(s) dropped` warnings.
-
-If someone can watch the laptop's ssh window during the walk, `top` in a second window shows the CPU in motion.
+- Any dropped-image warnings.
 
 `~/holybro_vio/data/handheld_1/` now holds:
 - `holybro_vio.yaml` (the settings used)
-- `openvins/` (OpenVINS's config, with the calibration it was given)
-- `bag/`: the VIO poses (`/holybro_vio/camera_pose`, `/tf`, `/ov_msckf/poseimu`), `/tf_static`, and with
+- `openvins/` or `letvins/` (the estimator's config, with the calibration it was given)
+- `bag/`: the VIO poses (`/holybro_vio/camera_pose`, `/tf`, the estimator's IMU pose), `/tf_static`, and with
   `record:=all` both images, their camera_info and the IMU
 
 The rate, the delay and dropped images are in the bag as well: it stores when each pose arrived, next to the image
 time the pose is stamped with.
 
-### Step 7. Laptop: copy the runs back
+### Step 4. Laptop: copy the runs back
 
 ```bash
 mkdir -p ~/holybro_vio/data
-rsync -a --info=progress2 robot@192.168.4.2:holybro_vio/data/ ~/holybro_vio/data/
+rsync -a --info=progress2 <user>@<jetson>:holybro_vio/data/ ~/holybro_vio/data/
 ```
 
-- This copies every run in the companion's `data/`; runs copied before are skipped.
-- Through the `pixhawk4` relay (~0.5 MB/s) a 0.6 GB run (`record:=all`) takes about 15-25 min; a poses-only run is a
-  few MB.
-- QGC's telemetry is slow while it copies, so do it with the drone on the bench.
-- `data/` is not in git.
+- This copies every run in the Jetson's `data/`; runs copied before are skipped.
+- A `record:=all` run is ~7 MB per second of recording; a poses-only run is a few MB. Over a slow Wi-Fi, copy with
+  the drone on the bench.
 
-Then send me the notes from steps 5 and 6. I analyse `~/holybro_vio/data/bench_1` and `handheld_1`: rate, delay and
-drops from the bags, drift, and OpenVINS replayed on the bag on the laptop to tune its settings. To look at a run
-yourself, see "Replay and view a run" below. Before the first flight, the settings
-may change: tuned settings come as a commit to `sync`.
+Then send me the notes from steps 2 and 3. I analyse the runs (rate, delay and drops from the bags, drift, and both
+estimators replayed on the bag) to tune the settings before the first flight. To look at a run yourself: "Replay and
+view a run".
 
-### Step 8. First flight: RC in Position mode, OpenVINS riding along
+### Step 5. First flight: outdoors, RC in Position mode, the VIO riding along
 
-Only after step 6 looks right. Fly the way you normally do with the RC (Taranis, Position mode). Run nothing else on
-the companion: no px4_controller teleop or offboard scripts.
+Only after step 3 looks right, with PX4 set up ("PX4": the GPS local position valid). Fly the way you normally do
+with the RC, in Position mode. No offboard tests yet. This flight can also give the hover thrust ("Hover thrust").
+
+The camera's exposure is the lab's (6000 us, gain 16). Outdoors, record a short run on the field first
+(`record:=all`) and look at the images: in sunlight they may saturate ("Settings worth knowing", outdoors).
 
 ```bash
-ros2 launch holybro_vio holybro_vio.launch.py record:=all run:=flight_1
+ros2 launch holybro_vio holybro_vio.launch.py record:=all run:=flight_1     # vio:=letvins for LET-VINS
 ```
 
 1. The drone stands on the ground, motors off, until the `[vio_pose] ... Hz` lines appear.
-   - Start the launch **before arming**: idle propellers shake the IMU, and OpenVINS can't initialise then.
+   - Start the launch **before arming**: idle propellers shake the IMU, and the VIO can't initialise then.
    - If the launch is stopped later, it has to be restarted with the drone on the ground, disarmed.
 2. Arm with the RC and take off. Hover for a bit, then fly gently for 1-2 min.
 3. Land and disarm, wait 5 s, then stop the launch with Ctrl-C, **before** unplugging the battery. Ctrl-C closes
    the bag; a power cut loses its last ~10 s and its `metadata.yaml` (see "If a bag wasn't closed").
-   - Check the poses after touchdown: once the drone has moved, no zero-velocity update holds the estimate when it
-     stops, only the camera does. With the IMU noise x10 the `hover_1` replay held still after landing (2 cm); with
-     OpenVINS's values it slid 9 m (see "Results so far").
+   - Check the poses after touchdown: once the drone has moved, no zero-velocity update holds OpenVINS's estimate
+     when it stops, only the camera does. If it slides on the ground, the IMU noise is too low for the X650's
+     vibration ("IMU noise" under "Settings worth knowing").
 
-Copy `flight_1` back as in step 7 and send me the notes. If OpenVINS is fine hand-held but drifts or diverges in
-flight, the propellers' vibration on the IMU is the first suspect (see "IMU noise" under "Settings worth knowing").
+Copy `flight_1` back as in step 4 and send me the notes. If the VIO is fine hand-held but drifts or diverges in
+flight, the X650's propeller vibration on the IMU is the first suspect ("IMU noise" under "Settings worth knowing").
 
-### Step 9. Teleoperated flight (later)
+### Step 6. Offboard tests, the VIO riding along
 
-Only once steps 6 and 8 show CPU to spare: `top` with idle left on the cores, and no `image(s) dropped` warnings. The
-px4_controller teleop runs on the same companion and streams the Offboard setpoints. If the CPU starves it, PX4
-leaves Offboard for its failsafe. That isn't dangerous with the RC as backup, but it ends the test.
+Only once step 5 shows load to spare: idle left on the cores in `top`, no dropped-image warnings. The agent and the
+tests run on the same Jetson ("Offboard tests"); if the load starves them, PX4 leaves Offboard for its failsafe. That
+isn't dangerous with the RC as backup, but it ends the test.
 
-1. Start the launch as in step 8 (`record:=all run:=teleop_1`), with the drone on the ground, disarmed.
-2. Start the teleop as you normally do, in another tmux window.
+1. Start the VIO launch as in step 5 (`record:=all run:=offboard_1`), with the drone on the ground, disarmed.
+2. Start the agent and the test in other tmux windows ("Offboard tests").
 3. Keep the RC in hand, with the Offboard switch ready to flip back.
-4. Copy the run back as in step 7.
+4. Copy the run back as in step 4.
 
-## Run (on the companion, over ssh)
+## Offboard tests (px4_offboard_tests)
 
-Start with the drone on the ground, still, motors off. OpenVINS initialises once the IMU has been still for about
-2 s, then you can arm and take off.
+Outdoors on the GPS ("PX4"): powered on at the take-off spot, the local position valid. Every terminal:
+`source ~/holybro_vio/ros2_ws/install/setup.bash && export ROS_DOMAIN_ID=10`, the agent running.
+Each tool has `dry_run:=true` (sends nothing to PX4: telemetry, plan); the rate tools also `monitor:=true` (the
+controller's output on the live state, props off, for hand tests).
 
-If the UM982 RTK GNSS is plugged into the companion's USB, add `gnss:=true` to the launch: the run's bag then holds
-its fixes on `/gps/fix`. It needs `gnss: port` set once first ("RTK GNSS" below).
+| order | tool | flies | launch | keys |
+|---|---|---|---|---|
+| 1 | `hover_test` | Offboard take-off to 1 m, hover, land; PX4's position control | `hover_test.launch.py` | |
+| 2 | `hover_and_move` | the same plus waypoints from the command line | `ros2 run px4_offboard_tests hover_and_move --config hover_and_move.yaml -w 0.5 0 -w 0 0` | |
+| 3 | `teleop` | cmd_vel → PX4 velocity setpoints (you take off and switch to Offboard) | `teleop.launch.py` | `teleop_twist_keyboard` |
+| 4 | `rate_hover_test` | take-off by PX4, then body rates + thrust from this package's controller: hover and steps, hand back, land | `rate_hover_test.launch.py` | |
+| 5 | `rate_teleop` | the same take-off, then cmd_vel through the rate controller | `rate_teleop.launch.py` | `twist_keys --config rate_teleop.yaml` or `teleop_twist_keyboard` |
+| 6 | `vel_to_rates` | cmd_vel → rates + thrust only while PX4 is in Offboard (RC takes off, switches, lands) | `vel_to_rates.launch.py` | `twist_keys --config vel_to_rates.yaml` |
+| 7 | `rate_manual` | your p, q, r and T, no controller | `rate_manual.launch.py` | `rate_keys` |
+
+- Rates 4-7 need the hover thrust ("Hover thrust").
+- The X650 configs: PX4 v1.17 topic names (`_v1`), take-off 1 m (hover) or 1.5 m (teleop, manual), abort band
+  0.5-3.0 m above the take-off point and a 4 m fence (1.5 m for rate_hover_test), for an open field.
+- The keyboards (`twist_keys` reads the X11 key state) run on the laptop: only cmd_vel crosses the Wi-Fi, and a lost
+  stream brakes and holds (`cmd_vel.timeout_s`), or aborts for rate_manual (0.3 s). Over ssh on the Jetson use
+  `release: timing`. The laptop must see the Jetson's topics ("DDS").
+
+## Run (on the Jetson, over ssh)
+
+Start with the drone on the ground, still, motors off. The VIO initialises once the IMU has been still for about 2 s,
+then you can arm and take off.
 
 ```bash
 source ~/holybro_vio/ros2_ws/install/setup.bash
 ros2 launch holybro_vio holybro_vio.launch.py                 # camera + OpenVINS + camera pose; bag of the poses
+ros2 launch holybro_vio holybro_vio.launch.py vio:=letvins    # camera + LET-VINS, the same otherwise
 ros2 launch holybro_vio holybro_vio.launch.py record:=all     # the bag also holds the input (images, IMU)
 ros2 launch holybro_vio holybro_vio.launch.py record:=none    # no bag, nothing kept
 ros2 launch holybro_vio holybro_vio.launch.py run:=hover_1    # the run's folder name (default: the start time)
@@ -402,15 +484,13 @@ ros2 launch holybro_vio holybro_vio.launch.py ground_truth:=mocap   # + the GT f
 ros2 launch holybro_vio holybro_vio.launch.py gnss:=true            # + the UM982 RTK GNSS on /gps/fix, in the bag
 ```
 
-On `jetson_x650`, `vio:=letvins` runs LET-VINS instead of OpenVINS (`letvins.launch.py` in the two-terminal form);
-the arguments, the status line and the bag are the same.
-
-Or in two terminals (three with the GNSS), so OpenVINS can be restarted without restarting the camera:
+Or in two terminals (three with the GNSS), so the VIO can be restarted without restarting the camera:
 
 ```bash
 ros2 launch holybro_vio realsense.launch.py
 ros2 launch holybro_vio gnss.launch.py                              # only for the GNSS
 ros2 launch holybro_vio openvins.launch.py [record:=all|none] [ground_truth:=mocap] [gnss:=true]
+ros2 launch holybro_vio letvins.launch.py  [record:=all|none] [ground_truth:=mocap] [gnss:=true]   # or LET-VINS
 ```
 
 All of them take `config:=` (default `holybro_vio.yaml`): a file name in the package's `config/`, or a path. A run name
@@ -426,203 +506,217 @@ The status line:
 |---|---|
 | Hz | poses per second (one per processed image) |
 | delay | now minus the newest pose's capture time |
-| camera at | the camera's position in OpenVINS's world frame `global` (z up, origin = the IMU where it initialised) |
-| std | the position's standard deviation from the filter |
+| camera at | the camera's position in the VIO's world frame `global` (z up, origin = the IMU where it initialised) |
+| std | the position's standard deviation from the filter (OpenVINS; `-` for LET-VINS) |
 | travelled | path length since initialisation |
 
 Before initialisation the status line says that no pose has come yet.
 
 **Topics:**
 - `/holybro_vio/camera_pose` (nav_msgs/Odometry, one per processed image): the **VIO camera pose**, i.e. the pose of
-  the left infrared camera's optical frame (OpenVINS's cam0: z forward, x right, y down) in `global`.
+  the left infrared camera's optical frame (the estimator's cam0: z forward, x right, y down) in `global`.
   - `header.stamp` is the image's capture time; `child_frame_id` is the camera's own frame,
     `camera_infra1_optical_frame` (from its camera_info).
-  - The pose covariance is the filter's, moved to the camera: position in `global`, orientation in the camera's
-    frame. The twist is not filled (zeros).
-  - It is computed from `/ov_msckf/poseimu` with the extrinsics OpenVINS was given (`openvins/kalibr_imucam_chain.yaml`
-    in the run's folder).
+  - The pose covariance is OpenVINS's filter's, moved to the camera: position in `global`, orientation in the
+    camera's frame (zeros for LET-VINS). The twist is not filled (zeros).
+  - It is computed from the estimator's IMU pose with the extrinsics it was given (in the run's `openvins/` or
+    `letvins/`).
 - `/tf`: `global` → `camera_link`, one per pose (see "The TF tree" below).
-- `/ov_msckf/poseimu` (PoseWithCovarianceStamped, one per image): OpenVINS's own output, the IMU's pose
-  (`camera_imu_optical_frame`).
-- `/ov_msckf/odomimu` (Odometry at the IMU rate, computed only while someone subscribes)
-- `/ov_msckf/pathimu`, `/ov_msckf/trackhist` (the tracking image, only while someone subscribes)
+- OpenVINS: `/ov_msckf/poseimu` (PoseWithCovarianceStamped, one per image), its own output, the IMU's pose
+  (`camera_imu_optical_frame`); `/ov_msckf/odomimu` (Odometry at the IMU rate, computed only while someone
+  subscribes); `/ov_msckf/pathimu`, `/ov_msckf/trackhist` (the tracking image, only while someone subscribes).
+- LET-VINS: `/let_vins_estimator/odometry` (VINS-Fusion's IMU pose and velocity, its world "world", which `vio_pose`
+  republishes in `global`), `/let_vins_estimator/imu_propagate` (at the IMU's rate), `/let_vins_estimator/point_cloud`.
 
 The topic name is `pose.topic` in `holybro_vio.yaml`.
 
 **The TF tree** is one tree, with nothing disjoint and no frames added:
 
 ```
-global                                  OpenVINS's world (z up, origin = the IMU where it initialised)
+global                                  the VIO's world (z up, origin = the IMU where it initialised)
 └── camera_link                         /tf, from vio_pose.py, one per pose
     ├── camera_infra1_frame             /tf_static, from the RealSense driver
     │   └── camera_infra1_optical_frame = /holybro_vio/camera_pose
     ├── camera_infra2_frame
     │   └── camera_infra2_optical_frame
     └── camera_gyro_frame, camera_accel_frame, ...
-        └── camera_imu_optical_frame    = /ov_msckf/poseimu
+        └── camera_imu_optical_frame    = the estimator's IMU pose
 ```
 
 - `vio_pose.py` walks `/tf_static` up from the camera's frame to the root of the driver's tree (`camera_link`).
   It publishes `global` → that root, placed so that `camera_infra1_optical_frame` comes out exactly at the VIO camera
   pose.
 - The driver's static frames (both cameras, the IMU) then follow, so they all have a pose in `global`. Their
-  extrinsics are the same factory ones OpenVINS was given, so `camera_imu_optical_frame` matches `/ov_msckf/poseimu`.
+  extrinsics are the same factory ones the estimator was given.
 - If a static `base_link` → `camera_link` is added one day (the drone's body, e.g. for PX4), the root becomes
   `base_link` and `vio_pose.py` attaches that instead, so the tree stays one.
-- OpenVINS's own tf (`openvins: publish_tf`, frames `imu`, `cam0`) is off. Turned on, it would hang a second, redundant
-  branch under `global`.
-- To check it live, from a second shell with the DDS settings above:
+- The estimators' own tf (`openvins: publish_tf`, `letvins: publish_tf`) is off. Turned on, it would hang a second,
+  redundant branch.
+- To check it live, from a second shell with the DDS settings below:
   ```bash
   ros2 run tf2_ros tf2_echo global camera_imu_optical_frame    # prints transforms: linked; Ctrl-C
   ```
 
-### Ground truth from mocap (`ground_truth:=mocap`)
+**Files** (no text outputs; everything the run produces is in its bag):
+- `record:=poses` (default) or `all`, in `~/holybro_vio/data/<run>/`:
+  - `holybro_vio.yaml` (the settings used)
+  - `openvins/` or `letvins/` (the estimator's config)
+  - `bag/`, sqlite3:
+
+    | topic | poses | all |
+    |---|---|---|
+    | `/holybro_vio/camera_pose`, `/tf`, the estimator's IMU pose, `/tf_static` | yes | yes |
+    | `/camera/infra1/image_rect_raw` + `camera_info`, the same for infra2, `/camera/imu` | | yes |
+    | `/holybro_vio/gt_camera_pose` (with `ground_truth:=mocap`) | yes | yes |
+    | the mocap's pose, `ground_truth.mocap_topic` (with `ground_truth:=mocap`) | | yes |
+    | `/gps/fix` (with `gnss:=true`) | yes | yes |
+    | size | ~20 KB/s (+ ~45 KB/s with the GT at 60 Hz) | ~7 MB/s |
+- `record:=none`: only the estimator's config, in `/tmp/holybro_vio/<run>/`.
+
+### DDS
+
+Every process the launches start gets `ROS_DOMAIN_ID` 10 (PX4's `UXRCE_DDS_DOM_ID`) and `ROS_LOCALHOST_ONLY` 0 (`dds`
+in `holybro_vio.yaml`: `localhost_only: false`, so the laptop can see the topics and send the mocap). To look at the
+topics from another shell on the Jetson:
+
+```bash
+export ROS_DOMAIN_ID=10 ROS_LOCALHOST_ONLY=0; ros2 daemon stop   # 1 if you set localhost_only: true
+ros2 topic echo /holybro_vio/camera_pose --once
+```
+
+`localhost_only: true` keeps everything on the Jetson (no mocap from the laptop then).
+
+**The laptop** sees the topics on domain 10. Subscribe to poses only there, never images: the Wi-Fi is shared with
+QGC, and DDS sends a topic over it only when something there subscribes to it.
+- If a laptop shell on domain 10 doesn't see the Jetson's topics, the laptop's multicast most likely leaves by another
+  network (the lab's cable, its default route). Then give DDS the Jetson's address with the profile
+  `config/fastdds_laptop.xml`: put the Jetson's address in place of `SET-ME` in its `initialPeersList`, and in every
+  laptop shell that should see the drone:
+
+  ```bash
+  unset ROS_STATIC_PEERS ROS_LOCALHOST_ONLY ROS_AUTOMATIC_DISCOVERY_RANGE
+  export ROS_DOMAIN_ID=10 FASTRTPS_DEFAULT_PROFILES_FILE=~/holybro_vio/ros2_ws/src/holybro_vio/config/fastdds_laptop.xml
+  ros2 daemon stop
+  ros2 topic hz /camera/infra1/camera_info      # 15 Hz when the camera runs
+  ```
+
+- For that terminal only: a new terminal needs the three lines again. `RMW_IMPLEMENTATION` unset (Fast DDS): another
+  RMW ignores the profile. The Jetson needs no setting of its own: it learns the laptop's address from the profile's
+  announcements and answers.
+- Not `ROS_STATIC_PEERS=<jetson>`: it announces the laptop to the Jetson's first 4 DDS processes only, and the Jetson
+  runs more (the agent, the camera, the VIO, `vio_pose`, `gt_pose`, the recorder, the tests). The profile announces
+  to the first 30.
+- Jazzy says `ROS_LOCALHOST_ONLY is deprecated` when that variable is set at all: leave it out on the laptop. The
+  Jetson may print `sequence size exceeds remaining buffer` once when it first meets a Jazzy laptop process: harmless
+  (Humble and Jazzy describe their DDS participants differently; no topic data is lost).
+
+## Ground truth from mocap (`ground_truth:=mocap`)
+
+In the lab, indoors: PX4 has no GPS there, so fly by RC in a mode that needs no position ("PX4").
 
 ```bash
 ros2 launch holybro_vio holybro_vio.launch.py ground_truth:=mocap record:=all run:=mocap_hover_1
 ```
 
-**No GT, no camera pose.** OpenVINS starts, initialises and runs as without the GT. But `vio_pose` publishes the VIO
+**The X650's rigid body.** Create it in Motive as `holybro_x650`, with `camera_link`'s axes (x forward, z up): the
+name in `rigid_body` (`tools/mocap_laptop.yaml`) and in `ground_truth.mocap_topic` (`holybro_vio.yaml`,
+`/vrpn_mocap/holybro_x650/pose`). Another name: change both.
+
+**No GT, no camera pose.** The VIO starts, initialises and runs as without the GT. But `vio_pose` publishes the VIO
 camera pose (`/holybro_vio/camera_pose` and its `/tf`) only while the mocap is there: its newest pose at most
 `ground_truth.max_age` (0.5 s) old. This holds for the whole run, not only at the start.
 - Without the mocap, the poses are held: not published, not in the bag. `vio_pose` says when that starts and stops,
-  and its status line counts them: `...; NOT PUBLISHED: 15 (no mocap on /vrpn_mocap/holybro_px4/pose for 2.4 s)`.
+  and its status line counts them: `...; NOT PUBLISHED: 15 (no mocap on /vrpn_mocap/holybro_x650/pose for 2.4 s)`.
 - So every camera pose in the bag has the mocap next to it. The GT is anchored on the first published one.
-- OpenVINS's own `/ov_msckf/poseimu` is not held: OpenVINS publishes it, and the bag records it, mocap or not.
-- `vio_pose` only notes when each mocap message arrives, without reading it.
+- The estimator's own IMU pose is not held: the bag records it, mocap or not.
 
 `gt_pose.py` turns the mocap's pose of the drone into the camera's pose, in the VIO's frame, starting from the same
 pose as the VIO:
 
-1. The mocap gives the rigid body's pose in the mocap's world (`ground_truth.mocap_topic`, default
-   `/vrpn_mocap/holybro_px4/pose`, geometry_msgs/PoseStamped from vrpn_mocap). It starts wherever the drone stands.
+1. The mocap gives the rigid body's pose in the mocap's world (`ground_truth.mocap_topic`, geometry_msgs/PoseStamped
+   from vrpn_mocap). It starts wherever the drone stands.
 2. `gt_pose.py` moves it to the camera: from the rigid body to `camera_link` with `ground_truth.frame`, `xyz` and
    `rpy` in `holybro_vio.yaml`, then down the driver's `/tf_static` to `camera_infra1_optical_frame`.
 3. When the VIO's first camera pose comes, it takes the newest mocap pose and places the mocap's camera exactly on
-   the VIO camera (position and orientation). The drone stands still then: OpenVINS only initialises when it does.
+   the VIO camera (position and orientation). The drone stands still then: the VIO only initialises when it does.
 4. From then on, the mocap poses are published as the **GT camera pose** `/holybro_vio/gt_camera_pose`, in
    `global`, at most `ground_truth.max_rate` per second (60). Both started at the same pose, and each moves from there.
 
 The VIO camera pose starts within ~1 cm of `global`'s origin, but not with zero angles: the camera's frame is an
-optical one (z forward, x right, y down), and `global` is z up. In `hover_1` the first pose was roll -91°, pitch -1°,
-yaw -90°. So the GT starts at the VIO's first pose, not at (0, 0, 0, 0, 0, 0). In `global`, z is up for both, which
-keeps heights readable. A plot that wants both from zero can take each one's first pose off.
+optical one (z forward, x right, y down), and `global` is z up. So the GT starts at the VIO's first pose, not at
+(0, 0, 0, 0, 0, 0). A plot that wants both from zero can take each one's first pose off. LET-VINS's `global` has
+another yaw than OpenVINS's; the GT is anchored on each run's first pose, so it is unaffected.
 
 **Topic** `/holybro_vio/gt_camera_pose` (nav_msgs/Odometry, `ground_truth.topic`). It has the same frames as
 `/holybro_vio/camera_pose`: `global` and `camera_infra1_optical_frame`. The covariance and the twist are zeros. The
-stamp is the mocap message's. Nothing goes on `/tf`: the GT is not part of the tree.
-- **Rate:** the GT is published at most `ground_truth.max_rate` (60) times per second, the first mocap pose in each
-  1/60 s. The laptop's launch sends the mocap at most 60 Hz too (the mocap itself runs at ~240 Hz), so the GT comes
-  at ~50-60 Hz. Each GT message is 740 bytes: ~45 KB/s in the bag at 60 Hz, next to ~18 KB/s for the VIO's poses.
-- **In the bag:** the GT always. The mocap's own pose (`/vrpn_mocap/holybro_px4/pose`) only with `record:=all`, which
-  a replay with `ground_truth:=mocap` needs to place it again.
+stamp is the mocap message's. Nothing goes on `/tf`: the GT is not part of the tree. ~740 bytes per message: ~45 KB/s
+in the bag at 60 Hz. The mocap's own pose is in the bag only with `record:=all`, which a replay with
+`ground_truth:=mocap` needs to place it again.
 
-**Where the mocap comes from:**
-- The topic must reach the companion on `ROS_DOMAIN_ID` 10.
-- The VRPN server (192.168.1.163) is on the lab network, not the `pixhawk4` Wi-Fi, so the client runs on the laptop
-  (Jazzy; once: `sudo apt install ros-jazzy-vrpn-mocap ros-jazzy-topic-tools`):
-  ```bash
-  source /opt/ros/jazzy/setup.bash
-  ros2 launch ~/holybro_vio/tools/mocap_laptop.launch.py
-  ```
-  - vrpn_mocap's client reads the mocap PC and publishes every rigid body at the mocap's rate (~240 Hz) under
-    `/vrpn_mocap_raw/`: on the laptop only.
-  - `topic_tools throttle` forwards the drone's rigid body to `ground_truth.mocap_topic`
-    (`/vrpn_mocap/holybro_px4/pose`) at most 60 times a second: the only mocap topic that crosses the Wi-Fi. That is
-    4x fewer packets over the Wi-Fi and 4x less Python work on the companion.
-  - The client never sends over the Wi-Fi itself, so a congested Wi-Fi can't hold it up. Before (2026-12-07), it
-    did: the client stopped reading the mocap PC for 0.1-0.5 s at a time and stamped the queued poses late, the GT
-    ~94 ms late on average.
-  - Settings: `tools/mocap_laptop.yaml` (server and port, rigid body, rate, ...; `config:=` for another file). The
-    domain and the topic come from `holybro_vio.yaml`, the profile `fastdds_laptop.xml` (see "The laptop and the
-    companion" under DDS below) is set for both processes, whatever the shell has.
-  - It prints `Created new tracker holybro_px4`. `VRPN connection is bad`, over and over, means the connection to
-    the mocap PC broke: restart it, and run only one mocap client at a time.
-- The companion then needs `dds: localhost_only: false` in `holybro_vio.yaml` (the default). The launch says so when
-  it is `true`.
-  With `false`, the laptop sees every topic: subscribe to poses only, never images.
+**The mocap client runs on the laptop** (Jazzy; once: `sudo apt install ros-jazzy-vrpn-mocap ros-jazzy-topic-tools`):
+the VRPN server (the mocap PC, 192.168.1.163) is on the lab network.
 
-**The environment, for the GT to cross the Wi-Fi.** Both sides must be on domain 10 and the laptop must find the
-companion (its multicast leaves by the lab cable: "The laptop and the companion" under DDS below):
-- **Laptop, the mocap launch:** nothing to set. It sets `ROS_DOMAIN_ID` 10 and `FASTRTPS_DEFAULT_PROFILES_FILE`
-  (`fastdds_laptop.xml`) for its own two processes and unsets `ROS_STATIC_PEERS`, `ROS_LOCALHOST_ONLY` and
-  `ROS_AUTOMATIC_DISCOVERY_RANGE` for them, whatever the shell has. Only for them: the terminal itself is unchanged.
-- **Laptop, every other terminal** that reads the mocap or the drone's topics (checks, rviz on live topics): set the
-  same in that terminal, as below. A plain terminal (Jazzy's domain 0, no profile) sees neither the mocap launch's
-  topics nor the drone's. The settings last for that terminal only: repeat them in each new one.
-- **Companion:** the launches set domain 10 and `localhost_only: false` from `holybro_vio.yaml`; a plain ssh shell
-  needs `export ROS_DOMAIN_ID=10 ROS_LOCALHOST_ONLY=0` (check below).
-- **Both:** `RMW_IMPLEMENTATION` unset (or `rmw_fastrtps_cpp`): Fast DDS, the default on Humble and Jazzy. The profile
-  is a Fast DDS file; another RMW ignores it.
-- **Clocks:** chrony, below.
-
-**Check on the laptop**, in a second terminal while the mocap launch runs (the launch prints the same `unset` and
-`export` line):
 ```bash
 source /opt/ros/jazzy/setup.bash
-unset ROS_STATIC_PEERS ROS_LOCALHOST_ONLY ROS_AUTOMATIC_DISCOVERY_RANGE
-export ROS_DOMAIN_ID=10 FASTRTPS_DEFAULT_PROFILES_FILE=~/holybro_vio/ros2_ws/src/holybro_vio/config/fastdds_laptop.xml
-ros2 daemon stop                                       # a daemon started with other settings sees nothing
-ros2 topic list | grep vrpn                            # /vrpn_mocap/... and /vrpn_mocap_raw/... (holybro_px4/pose)
-ros2 topic hz /vrpn_mocap_raw/holybro_px4/pose         # ~240 Hz: the client reads the mocap PC
-ros2 topic hz /vrpn_mocap/holybro_px4/pose             # ~50-60 Hz: what goes to the drone
-ros2 topic echo /vrpn_mocap/holybro_px4/pose --once    # frame_id world, the rigid body's position in metres
-ros2 topic list | grep holybro_vio                     # the drone's topics: only while its launch runs
+ros2 launch ~/holybro_vio/tools/mocap_laptop.launch.py
 ```
-- These subscriptions stay on the laptop: neither topic crosses the Wi-Fi for them.
-- The raw topic at 0 Hz: the client gets nothing from the mocap PC (the server and port, the rigid body tracked and
-  streamed in Motive). The raw topic fine but `/vrpn_mocap/...` at 0 Hz: the throttle isn't running
-  (`ros-jazzy-topic-tools` installed?).
-- The mocap topics there but no `/holybro_vio/...` while the drone's launch runs: the laptop doesn't find the
-  companion (on the `pixhawk4` Wi-Fi? the export in this terminal?).
-- **Check on the companion**, before starting the launch:
-  ```bash
-  export ROS_DOMAIN_ID=10 ROS_LOCALHOST_ONLY=0; ros2 daemon stop
-  ros2 topic list | grep vrpn          # /vrpn_mocap/holybro_px4/pose; if empty, again after ~5 s
-  ```
-- **Check before arming:**
-  - `[vio_pose] the mocap is there: camera pose published` means the mocap arrives.
-  - `[vio_pose] camera pose held: no mocap on ... yet` means it doesn't reach the companion's processes: is the
-    laptop's client running, with the profile?
 
-**Clocks:** the GT's stamps are from the computer running the mocap client: the laptop's clock, if vrpn_mocap runs
-there. vrpn_mocap stamps when it receives a pose, unless `use_vrpn_timestamps` is set. The VIO's stamps are the
-companion's clock.
-- **Sync the companion to the laptop** with chrony (below). Without it the two were ~116 ms apart in `mocap_calm_1`
-  (2026-11-10) and ~0.66 s in `teleop_with_mocap_gt` (2026-12-07). With it: ~0.2 ms right after the first sync.
-- An offset doesn't change the anchoring (the drone is still then) or the paths in rviz or `tools/plot_vio_gt.py`.
-  It does shift the GT against the VIO in a plot over time.
+- vrpn_mocap's client reads the mocap PC and publishes every rigid body at the mocap's rate (~240 Hz) under
+  `/vrpn_mocap_raw/`: on the laptop only.
+- `topic_tools throttle` forwards the drone's rigid body to `ground_truth.mocap_topic` at most 60 times a second: the
+  only mocap topic that crosses the Wi-Fi.
+- Settings: `tools/mocap_laptop.yaml` (server and port, rigid body, rate, the DDS profile; `config:=` for another
+  file). The domain and the topic come from `holybro_vio.yaml`. The launch sets `ROS_DOMAIN_ID` 10 and the profile
+  (`dds_profile`) for its own two processes, whatever the shell has: with the profile, set the Jetson's address in it
+  first ("DDS").
+- It prints `Created new tracker holybro_x650`. `VRPN connection is bad`, over and over, means the connection to the
+  mocap PC broke: restart it, and run only one mocap client at a time.
 
-**Clock sync (chrony), once per computer.** The laptop serves NTP on the `pixhawk4` Wi-Fi; the companion follows it.
-chrony replaces `systemd-timesyncd` on both.
+**Check on the laptop**, in a second terminal while the mocap launch runs (the launch prints the `unset` and `export`
+line for it):
 
 ```bash
-# laptop: chrony keeps syncing the laptop from the internet and answers the companion
+ros2 topic hz /vrpn_mocap_raw/holybro_x650/pose       # ~240 Hz: the client reads the mocap PC
+ros2 topic hz /vrpn_mocap/holybro_x650/pose           # ~50-60 Hz: what goes to the drone
+ros2 topic echo /vrpn_mocap/holybro_x650/pose --once  # frame_id world, the rigid body's position in metres
+```
+
+- The raw topic at 0 Hz: the client gets nothing from the mocap PC (the server and port, the rigid body tracked and
+  streamed in Motive). The raw topic fine but `/vrpn_mocap/...` at 0 Hz: the throttle isn't running.
+- **On the Jetson**, before the launch: `export ROS_DOMAIN_ID=10 ROS_LOCALHOST_ONLY=0; ros2 daemon stop; ros2 topic
+  list | grep vrpn` shows the mocap topic (if empty, again after ~5 s; if still empty: "DDS").
+- **Before arming:** `[vio_pose] the mocap is there: camera pose published` means the mocap arrives;
+  `[vio_pose] camera pose held: no mocap on ... yet` means it doesn't reach the Jetson's processes.
+
+**Clocks:** the GT's stamps are the laptop's clock (vrpn_mocap stamps when it receives a pose, unless
+`use_vrpn_timestamps`), the VIO's the Jetson's. An offset doesn't change the anchoring (the drone is still then) or
+the paths, but it shifts the GT against the VIO in a plot over time. Sync the Jetson to the laptop with chrony, once
+per computer (chrony replaces `systemd-timesyncd`):
+
+```bash
+# laptop: keeps syncing from the internet and answers the Jetson
 sudo apt install chrony
-printf 'allow 192.168.4.0/24\nlocal stratum 10\n' | sudo tee /etc/chrony/conf.d/pixhawk4.conf
+printf 'allow <the network the laptop shares with the Jetson, as address/prefix>\nlocal stratum 10\n' \
+  | sudo tee /etc/chrony/conf.d/drone.conf
 sudo systemctl restart chrony
-# companion (apt needs the internet shared: companion_internet.sh up on the laptop, down afterwards)
-sudo apt update && sudo apt install chrony
-echo 'server 192.168.4.200 iburst minpoll 0 maxpoll 4' | sudo tee /etc/chrony/sources.d/laptop.sources
+# Jetson
+sudo apt install chrony
+echo 'server <laptop address> iburst minpoll 0 maxpoll 4' | sudo tee /etc/chrony/sources.d/laptop.sources
 sudo systemctl restart chrony
 ```
 
-- `local stratum 10`: the laptop keeps answering without internet. `minpoll 0 maxpoll 4`: the companion asks every
+- `local stratum 10`: the laptop keeps answering without internet. `minpoll 0 maxpoll 4`: the Jetson asks every
   1-16 s, so chrony can keep the samples with the least Wi-Fi delay.
-- It starts at boot: the companion syncs once the laptop is on the Wi-Fi. A clock more than 1 s off is stepped only in
-  chrony's first 3 updates, so let it sync **before** starting a launch (a step while nodes run is a time jump).
-- **Check on the companion before a run:** `chronyc tracking`: `Reference ID ... (192.168.4.200)` and `System time`
-  a few ms at most. `Skew` and `Root dispersion` are huge for the first minutes after chrony starts; that's normal.
-  On the laptop, `sudo chronyc clients` lists 192.168.4.2.
+- A clock more than 1 s off is stepped only in chrony's first 3 updates, so let it sync **before** starting a launch.
+- **Check on the Jetson before a run:** `chronyc tracking`: `Reference ID` the laptop and `System time` a few ms at
+  most. On the laptop, `sudo chronyc clients` lists the Jetson.
 
-**Where the camera sits on the rigid body** (`ground_truth: frame, xyz, rpy`) is not measured.
-- Now: `camera_link` at the rigid body's origin, with its axes. In `mocap_calm_1` (2026-11-10) the rigid body
-  `holybro_px4` had `camera_link`'s axes (x forward, z up) within ~1°. If it has been created again since, check.
-- A wrong rotation turns the whole GT path. A wrong `xyz` moves the GT by about |xyz| times the rotation since the
-  start (10 cm and 30° of yaw: 5 cm).
-- At the anchor, `gt_pose` prints a tilt check: the angle between the mocap's z and OpenVINS's gravity, seen from the
-  camera. If the mocap's world is z up (vrpn_mocap here is), it should be a few degrees at most. More means `rpy`'s
-  roll or pitch is wrong. Yaw and `xyz` it can't check.
+**Where the camera sits on the rigid body** (`ground_truth: frame, xyz, rpy`) is not measured: now `camera_link` at the
+rigid body's origin, with its axes. A wrong
+rotation turns the whole GT path; a wrong `xyz` moves the GT by about |xyz| times the rotation since the start (10 cm
+and 30° of yaw: 5 cm). At the anchor, `gt_pose` prints a tilt check: the angle between the mocap's z and the VIO's
+gravity, seen from the camera. It should be a few degrees at most; more means `rpy`'s roll or pitch is wrong. Yaw and
+`xyz` it can't check.
 
 **Status line**, once a second:
 
@@ -631,85 +725,21 @@ sudo systemctl restart chrony
 ```
 
 `VIO - GT` is the newest VIO pose minus the newest GT pose, when the VIO pose arrives. It is rough: the VIO's delay
-(~50 ms) times the speed comes in.
+times the speed comes in.
 
-**CPU:** `gt_pose.py` and `vio_pose.py` handle each mocap pose in Python on the Atom: ~60 per second each with the
-laptop's launch. With the mocap at 240 Hz (and the teleop running), OpenVINS fell to 11-14 Hz with ~200 ms delay in
-flight (2026-12-07); whether the mocap was the cause isn't known yet. Check that the `[vio_pose]` delay doesn't climb.
+## RTK GNSS: a UM982 on the Jetson's USB (`gnss:=true`)
 
-**Files** (no text outputs; everything the run produces is in its bag):
-- `record:=poses` (default) or `all`, in `~/holybro_vio/data/<run>/`:
-  - `holybro_vio.yaml` (the settings used)
-  - `openvins/` (OpenVINS's config)
-  - `bag/`, sqlite3:
-
-    | topic | poses | all |
-    |---|---|---|
-    | `/holybro_vio/camera_pose`, `/tf`, `/ov_msckf/poseimu`, `/tf_static` | yes | yes |
-    | `/camera/infra1/image_rect_raw` + `camera_info`, the same for infra2, `/camera/imu` | | yes |
-    | `/holybro_vio/gt_camera_pose` (with `ground_truth:=mocap`) | yes | yes |
-    | `/vrpn_mocap/holybro_px4/pose` (with `ground_truth:=mocap`) | | yes |
-    | size | ~20 KB/s (+ ~45 KB/s with the GT at 60 Hz) | ~7 MB/s |
-- `record:=none`: only OpenVINS's config, in `/tmp/holybro_vio/<run>/openvins/`.
-
-**DDS:** every process gets `ROS_DOMAIN_ID` 10 and `ROS_LOCALHOST_ONLY` 0 (`dds` in `holybro_vio.yaml`:
-`localhost_only: false`, so the mocap client on the laptop can reach the companion). To look at the topics from another
-ssh shell:
-
-```bash
-export ROS_DOMAIN_ID=10 ROS_LOCALHOST_ONLY=0; ros2 daemon stop   # 1 if you set localhost_only: true
-ros2 topic echo /ov_msckf/poseimu --once
-```
-
-The laptop can see the topics too. Subscribe to poses only there, never images: the pixhawk4 relay carries ~4-5
-Mbit/s, shared with QGC. DDS sends a topic over the Wi-Fi only when something there subscribes to it.
-`localhost_only: true` keeps everything on the companion (no mocap from the laptop then).
-
-**The laptop and the companion:** the laptop is on two networks, the lab cable and the `pixhawk4` Wi-Fi. Its
-multicast goes out by the cable, so with default settings the two computers don't find each other's topics. In every
-laptop shell that should see the drone (and for the mocap client), give DDS the companion's address with the profile
-`config/fastdds_laptop.xml`:
-
-```bash
-unset ROS_STATIC_PEERS ROS_LOCALHOST_ONLY ROS_AUTOMATIC_DISCOVERY_RANGE
-export ROS_DOMAIN_ID=10 FASTRTPS_DEFAULT_PROFILES_FILE=~/holybro_vio/ros2_ws/src/holybro_vio/config/fastdds_laptop.xml
-ros2 daemon stop
-ros2 topic hz /camera/infra1/camera_info      # 15 Hz when the camera runs
-```
-
-- For that terminal only: a new terminal needs the three lines again. `RMW_IMPLEMENTATION` unset (Fast DDS): another
-  RMW ignores the profile.
-
-- Why not `ROS_STATIC_PEERS=192.168.4.2`: it announces the laptop to the companion's first 4 DDS processes only. The
-  companion runs more (PX4 agent, camera, OpenVINS, `vio_pose`, `gt_pose`, the recorder, `ros2` commands), and the
-  later ones never find the laptop. On 2026-12-07 the companion didn't see the mocap with it; with the profile it did.
-  The profile announces to the first 30.
-- Jazzy says `ROS_LOCALHOST_ONLY is deprecated` when that variable is set at all: leave it out on the laptop.
-- The companion may print `sequence size exceeds remaining buffer` once when it first meets a Jazzy laptop process.
-  It's harmless: Humble and Jazzy describe their DDS participants differently, which costs the companion the laptop's
-  node names, not any topic data.
-- `ros2 multicast send/receive` on the laptop tests the cable, not the Wi-Fi, so it fails even when the topics work.
-
-## RTK GNSS: the UM982 on the companion's USB (`gnss:=true`)
-
-The dual-antenna UM982 plugs into one of the UP Core carrier's USB 2.0 ports (5-pin, likely JST-GH: a GH → USB-A lead
-and an A → USB-C adapter; check the pinout first), not into the flight controller: PX4 keeps its own GPS.
-`scripts/gnss_fix.py` reads it and publishes `/gps/fix` (gps_msgs/GPSFix), one message per position epoch (GGA; 20 Hz
-on the Jackal's UM982). With `gnss:=true` the run's bag records it (~8 KB/s), as ground truth for the VIO outdoors.
+Optional ground truth outdoors. A dual-antenna UM982 plugs into one of the Jetson's USB ports, not into the flight
+controller: PX4 keeps the kit's GPS. `scripts/gnss_fix.py` reads it and publishes `/gps/fix` (gps_msgs/GPSFix), one
+message per position epoch (GGA; 20 Hz on the Jackal's UM982). With `gnss:=true` the run's bag records it (~8 KB/s).
 Settings: `gnss` in `holybro_vio.yaml`. Written 2026-12-10, not run yet.
 
-**Once, on the companion** (apt needs the internet shared: `companion_internet.sh up` on the laptop):
+**Once, on the Jetson:** `ros-humble-gps-msgs` and `python3-serial` are in `check`'s list. With the UM982 plugged in,
+`ls -l /dev/serial/by-id/` names it (`-> ../../ttyUSB0` or `ttyACM0`).
 
-```bash
-sudo apt install ros-humble-gps-msgs python3-serial    # setup_workspace.py check lists them if missing
-# then sources sync on the laptop and build on the companion (steps 1 and 3): gnss_fix.py is a new script
-ls -l /dev/serial/by-id/                               # UM982 plugged in: its name -> ../../ttyUSB1 (or ttyACM0)
-```
-
-- Put that `/dev/serial/by-id/...` path in `gnss: port` (the launch refuses to start until it exists). **Not
-  `/dev/ttyUSB0`:** on the Vision that is the FT231 to the flight controller (PX4's uXRCE-DDS agent), and the ttyUSB
-  numbers follow the plugging order. The node also refuses a port another process has open, and writes nothing to
-  its port (commands, RTCM) before the receiver's own sentences have come from it.
+- Put that `/dev/serial/by-id/...` path in `gnss: port` (the launch refuses to start until it exists): ttyUSB numbers
+  follow the plugging order. The node also refuses a port another process has open, and writes nothing to its port
+  (commands, RTCM) before the receiver's own sentences have come from it.
 - `baud`: the rate of the UM982 port behind its USB (115200 on the Jackal).
 - The device appears and vanishes again (`sudo dmesg | tail` shows `ch341` and `brltty`): Ubuntu 22.04's braille
   daemon has taken it. `sudo apt remove brltty`, then plug it in again.
@@ -718,8 +748,8 @@ ls -l /dev/serial/by-id/                               # UM982 plugged in: its n
 **Run** (outdoors, clear sky):
 
 ```bash
-ros2 launch holybro_vio gnss.launch.py                  # alone, to check the receiver: nothing recorded
-ros2 launch holybro_vio holybro_vio.launch.py gnss:=true   # camera + OpenVINS + GNSS; /gps/fix in the run's bag
+ros2 launch holybro_vio gnss.launch.py                     # alone, to check the receiver: nothing recorded
+ros2 launch holybro_vio holybro_vio.launch.py gnss:=true   # camera + VIO + GNSS; /gps/fix in the run's bag
 ```
 
 The status line, once per second:
@@ -737,13 +767,13 @@ std 0.48 deg, baseline 0.631 m, 20/20), RTCM in 410 B/s, stamp - UTC 38 ms
 | corr age | the age of the corrections the receiver uses; `no corrections`: no RTCM reaches it |
 | heading | the drone's heading (offset applied), its type and std, the antenna baseline (should be the measured spacing), and how many of the period's fixes had a heading |
 | RTCM in | bytes per second from QGC written to the receiver (`rtcm_udp_port`) |
-| stamp - UTC | arrival on the companion minus the fix's GNSS time: the receiver's output delay + transfer + the clock's offset |
+| stamp - UTC | arrival on the Jetson minus the fix's GNSS time: the receiver's output delay + transfer + the clock's offset |
 
 **What is in `/gps/fix`:**
 
 | field | value |
 |---|---|
-| `header.stamp` | when the fix arrived on the companion (its clock, chrony-synced): later than the fix's epoch by the status line's "stamp - UTC" |
+| `header.stamp` | when the fix arrived on the Jetson (its clock): later than the fix's epoch by the status line's "stamp - UTC" |
 | `header.frame_id` | `gnss_ant1`: the position is ANT1's (the UM982's primary antenna). Not on `/tf` |
 | `status.status` | 19 RTK fixed, 20 RTK float, 18 DGNSS, 0 single, -1 no fix (GGA's quality) |
 | `latitude`, `longitude` | WGS84, degrees |
@@ -760,36 +790,34 @@ The rest (`climb`, `pitch`, `roll`, ...) is NaN. Each heading is paired with the
 UNIHEADINGA log's GPS time of week minus its leap seconds = GGA's UTC time).
 
 - **`heading_offset`:** 0 if ANT2 is straight ahead of ANT1 on the drone, 180 if ANT1 is ahead, 90 if ANT2 is to the
-  left of ANT1, -90 if to the right (as `~/gnss_nmea/nmea_monitor.yaml`).
+  left of ANT1, -90 if to the right.
 - **No GST** (the Jackal's UM982 didn't send it): no uncertainty in the messages. To turn it on without
   reconfiguring the receiver: `send_on_start: ["GPGST COM1 0.05"]` with the COM port behind the USB. The receiver's
   reply (`response: OK`) is printed; it forgets the command at power-off unless `SAVECONFIG` follows.
 
-**RTK corrections.** Without RTCM from a base station the fix stays SINGLE (~1-2 m). The companion has no internet,
-so the laptop's QGC (internet over the lab cable) passes them on:
-- QGC's RTK corrections page: the NTRIP caster as before, and **Forward corrections over UDP**: address
-  `192.168.4.2`, port `13330` (`gnss: rtcm_udp_port`). The node writes every datagram to the receiver; its status
+**RTK corrections.** Without RTCM from a base station the fix stays SINGLE (~1-2 m).
+- From QGC on the laptop: its RTK corrections page, the NTRIP caster, and **Forward corrections over UDP**: address
+  the Jetson's, port `13330` (`gnss: rtcm_udp_port`). The node writes every datagram to the receiver; its status
   line then shows `RTCM in ... B/s`, then `corr age`, and the fix goes SINGLE → RTK_FLOAT → RTK_FIXED. Older QGC
   builds without that option can't forward.
 - Or the receiver's own NTRIP client (its SIM), with nothing forwarded by QGC. Use one source, not both: two
   streams from different bases would be interleaved.
-- `RTCM in` > 0 but no `corr age` ever: the receiver doesn't take RTCM on that port (Unicore ports normally accept
-  RTCM input in their default mode; check its port configuration in the UM982 manual).
+- `RTCM in` > 0 but no `corr age` ever: the receiver doesn't take RTCM on that port (check its port configuration in
+  the UM982 manual).
 
-**Comparing the VIO with it** (not written yet): the VIO's poses are in OpenVINS's `global` (origin where it
-initialised, yaw arbitrary), `/gps/fix` is ANT1 in WGS84. It needs latitude/longitude/altitude → local ENU around the
-first RTK-fixed fix, the lever arm ANT1 → camera (measured on the drone), RTK_FIXED fixes only, and an SE3 alignment;
-both are stamped on the companion's clock. `replay.launch.py` neither plays nor records `/gps/fix`: the recorded
-run's bag has it.
+**Comparing the VIO with it** (not written yet): the VIO's poses are in `global` (origin where it initialised, yaw
+arbitrary), `/gps/fix` is ANT1 in WGS84. It needs latitude/longitude/altitude → local ENU around the first RTK-fixed
+fix, the lever arm ANT1 → camera (measured on the drone), RTK_FIXED fixes only, and an SE3 alignment; both are
+stamped on the Jetson's clock. `replay.launch.py` neither plays nor records `/gps/fix`: the recorded run's bag has it.
 
 ## Replay and view a run (laptop)
 
-Copy the run back first (step 7). The bags are plain ROS 2 bags (Humble, sqlite3), which the laptop's ROS 2 (Jazzy)
+Copy the run back first (step 4). The bags are plain ROS 2 bags (Humble, sqlite3), which the laptop's ROS 2 (Jazzy)
 plays as they are; nothing needs to be built there.
 
-**In rviz**, two terminals, both **without** the drone's environment (`ROS_DOMAIN_ID` 10 and the laptop profile,
-"The environment, for the GT to cross the Wi-Fi"): with it, a replay sends its poses and `/tf` to the drone too, if
-it is on. A new terminal, or `unset ROS_DOMAIN_ID FASTRTPS_DEFAULT_PROFILES_FILE`.
+**In rviz**, two terminals, both **without** the drone's environment (`ROS_DOMAIN_ID` 10, the laptop profile): with
+it, a replay sends its poses and `/tf` to the drone too, if it is on. A new terminal, or
+`unset ROS_DOMAIN_ID FASTRTPS_DEFAULT_PROFILES_FILE`.
 
 ```bash
 # terminal 1: rviz with the view (start it first, so it sees the run from the beginning)
@@ -799,37 +827,34 @@ ros2 bag info ~/holybro_vio/data/handheld_1/bag      # topics, message counts, d
 ros2 bag play ~/holybro_vio/data/handheld_1/bag      # add -r 4 to play 4x faster; space pauses
 ```
 
-- Fixed frame `global`: OpenVINS's world, z up, origin where it initialised, on a 1 m grid.
+- Fixed frame `global`: the VIO's world, z up, origin where it initialised, on a 1 m grid.
 - **Camera trail:** every camera pose at least 5 cm or 0.1 rad from the last one, as small axes (blue = where the
   camera looks, red = its right, green = down). It keeps them all until the display is reset (Displays panel, Reset
   button at the bottom), e.g. before playing the bag again.
 - **Camera:** the current camera pose (`camera_infra1_optical_frame` on `/tf`), as bigger axes.
 - **GT trail** (runs with `ground_truth:=mocap`): the GT camera poses, kept the same way, as yellow arrows along the
   camera's x (its right). Where VIO and GT agree, they lie on the camera trail's red axes.
-- **TF** (off; tick it in the Displays panel): the whole tree, every frame under `global`. The camera's frames are
-  only a few cm apart, so their names overlap.
-- The same view works live, on the companion's screen or on the laptop with `localhost_only: false` (and the profile
-  `fastdds_laptop.xml` on the laptop, see "The laptop and the companion" under Run).
+- **TF** (off; tick it in the Displays panel): the whole tree, every frame under `global`.
+- The same view works live, on the laptop with `localhost_only: false` (and, if needed, the profile: "DDS").
 
-**VIO against GT, top view** (runs with `ground_truth:=mocap`): `tools/plot_vio_gt.py` draws the GT (black) and
-OpenVINS (yellow) camera paths with a line of numbers above them, prints the numbers, saves the figure and shows it:
+**VIO against GT, top view** (runs with `ground_truth:=mocap`): `tools/plot_vio_gt.py` draws the GT (black) and the
+VIO (yellow; OpenVINS or LET-VINS, told by the estimator's topic in the bag) camera paths with a line of numbers above
+them, prints the numbers, saves the figure and shows it:
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-run=~/holybro_vio/data/teleop_with_mocap_gt
+run=~/holybro_vio/data/mocap_hover_1
 ~/holybro_vio/tools/plot_vio_gt.py $run $run/vio_vs_gt.png
 ```
 
 - Both paths are plotted as recorded, without alignment: both are in `global` and start at the same pose.
 - **GT - VIO time offset:** how much later the GT is stamped than the VIO for the same instant, found by lining up
-  the two paths' speeds. It is the clocks' difference plus the mocap's own delay (the GT is stamped when the laptop
-  receives each pose). With chrony running it should be small; `teleop_with_mocap_gt` (before chrony): +666 ms.
+  the two paths' speeds: the clocks' difference plus the mocap's own delay. With chrony running it should be small.
 - **RMSE, max error:** the distance between the VIO and the GT position at each VIO camera pose, the GT taken at the
   VIO's stamp plus the offset. No spatial alignment.
-- **OpenVINS rate:** its poses per second on `/ov_msckf/poseimu` (all of them, also those `vio_pose` held for missing
-  mocap), first to last. The camera gives 15.
-- The topics come from the run's own `holybro_vio.yaml` (`pose.topic`, `ground_truth.topic`).
-- Runs without the GT are refused with a message.
+- **Rate:** the estimator's poses per second on its IMU pose topic (all of them, also those `vio_pose` held for
+  missing mocap), first to last.
+- The topics come from the run's own `holybro_vio.yaml`. Runs without the GT are refused with a message.
 
 **In a plotter of your own**, read `/holybro_vio/camera_pose` straight from the bag with `rosbag2_py`:
 
@@ -849,34 +874,35 @@ while reader.has_next():
     p, q = m.pose.pose.position, m.pose.pose.orientation   # camera in global; q is x, y, z, w
 ```
 
-`t_received` minus the stamp is the delay behind the camera, pose by pose; gaps between stamps of more than one image
-period (1/15 s) are images OpenVINS dropped or skipped. The GT (`/holybro_vio/gt_camera_pose`, runs with
-`ground_truth:=mocap`) reads the same way; its stamps are on the mocap client's clock ("Ground truth from mocap").
+`t_received` minus the stamp is the delay behind the camera, pose by pose; gaps between stamps of more than one pose
+period are images the estimator dropped or skipped. The GT (`/holybro_vio/gt_camera_pose`) reads the same way; its
+stamps are on the mocap client's clock.
 
 **If a bag wasn't closed** (the power went before Ctrl-C), `metadata.yaml` is missing and `ros2 bag play` refuses it.
 Rebuild it on the laptop after copying the run back: `ros2 bag reindex -s sqlite3 ~/holybro_vio/data/<run>/bag`. The
 last ~10 s before the cut (`record.max_cache_size`) are lost.
 
-## Replay a run through OpenVINS (companion)
+## Replay a run through the VIO (Jetson, or the Docker image)
 
-A run recorded with `record:=all` holds everything OpenVINS used: the images, the IMU, `camera_info` and
-`/tf_static`. `replay.launch.py` feeds it to OpenVINS again instead of the camera. A replay is a new run of its own,
+A run recorded with `record:=all` holds everything the VIO used: the images, the IMU, `camera_info` and `/tf_static`.
+`replay.launch.py` feeds it to OpenVINS or LET-VINS again instead of the camera. A replay is a new run of its own,
 `<data_dir>/<recorded run>_replay_<start time>` (or `run:=`), with the same contents as a live run's folder. Use it:
-- to try changes to `config/openvins/` on a run you already have, without flying again;
-- to tell whether the CPU is the problem: at `rate:=0.5` OpenVINS gets twice the time per image.
+- to try changes to `config/openvins/` or `config/letvins/` on a run you already have, without flying again;
+- to run the other estimator on the same flight;
+- to tell whether the load is the problem: at `rate:=0.5` the estimator gets twice the time per image.
 
-It runs on the companion, where OpenVINS is built. The recorded run must still be in `~/holybro_vio/data/` there;
-`sync` doesn't remove it. **Stop the camera driver first:** the bag plays the camera's topics, and `replay_play.py`
-refuses to start if something else already publishes them.
+It runs where the workspace is built: on the Jetson (the run in `~/holybro_vio/data/` there), or on an x86 computer
+in the Docker image ("Docker"). **Stop the camera driver first:** the bag plays the camera's topics, and
+`replay_play.py` refuses to start if something else already publishes them.
 
 ```bash
 source ~/holybro_vio/ros2_ws/install/setup.bash
-ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1               # as fast as it was recorded
-ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 rate:=0.5     # half speed
-ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 run:=hover_1_noise10  # its own name
-ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 record:=none     # keep nothing
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1                 # OpenVINS, at 1x
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1 vio:=letvins    # LET-VINS
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1 rate:=0.5       # half speed
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1 run:=flight_1_noise10   # its own name
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1 record:=none    # keep nothing
 ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/mocap_hover_1 ground_truth:=mocap
-ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 vio:=letvins  # (jetson_x650) LET-VINS
 ```
 
 `ground_truth:=mocap` replays the run's mocap pose too, and `gt_pose` places it on the replay's first VIO pose, as in
@@ -884,35 +910,68 @@ a live run. The run must have been recorded with `ground_truth:=mocap` (and `rec
 without the mocap's topic.
 
 **What happens:**
-1. `openvins_start` reads the camera's calibration from the bag itself, writes the replay's `openvins/` from the
-   current `config/openvins/`, and starts OpenVINS.
-2. `replay_play` waits until OpenVINS has subscribed to the IMU and the images, then plays the bag from its first
-   message: the camera topics OpenVINS uses and `/tf_static`, not the run's old outputs. It also publishes `/clock`
-   (the bag's time).
+1. The start script reads the camera's calibration from the bag itself, writes the replay's `openvins/` or `letvins/`
+   from the current settings, and starts the estimator.
+2. `replay_play` waits until the estimator has subscribed to the IMU and the images (LET-VINS: after LET-NET2's
+   warm-up), then plays the bag from its first message: the camera topics the estimator uses and `/tf_static`, not
+   the run's old outputs. It also publishes `/clock` (the bag's time).
 3. The `[vio_pose]` lines come as in a live run. Its clock is the bag's, so `Hz` counts poses per second of camera
-   time (15 if OpenVINS keeps up), and `delay` is in the bag's time (the real delay times the rate).
+   time, and `delay` is in the bag's time (the real delay times the rate).
 4. When the bag has played, the launch ends `replay.end_wait` s later, and the replay's bag is closed.
 
 **The replay's bag** has the same topics as a live run's (`record:=poses`, with the GT's if `ground_truth:=mocap`),
-plus `/ov_msckf/points_msckf` and `/ov_msckf/points_slam`: the features each update used. Their count per image shows
-whether OpenVINS's camera updates are working. OpenVINS publishes them only when something subscribes, so recording
-them costs some CPU. `record:=none` keeps nothing (OpenVINS's config goes to `/tmp/holybro_vio/<run>`).
+plus the features each update used: `/ov_msckf/points_msckf` and `/ov_msckf/points_slam` (OpenVINS),
+`/let_vins_estimator/point_cloud` (LET-VINS). Their count per image shows whether the camera updates are working.
 
-**What the rate changes, and what it doesn't:** OpenVINS uses the images' and IMU's own stamps, so with enough CPU
-the estimate is the same at any rate. The rate only changes how much CPU time each image gets. If a replay at
-`rate:=0.5` still goes wrong where the flight did, the CPU wasn't the cause.
+**What the rate changes, and what it doesn't:** the estimators use the images' and IMU's own stamps, so with enough
+CPU the estimate is the same at any rate. The rate only changes how much time each image gets. If a replay at
+`rate:=0.5` still goes wrong where the flight did, the load wasn't the cause.
 
-Copy a replay back and view it like any run (step 7, then "Replay and view a run").
+`hover_1` (a 120 s D435i hover recorded with `record:=all`) is the replay both estimators have run on so far ("What
+has been checked"); it tests the software, not the X650's settings.
 
-## CPU: if the Atom can't keep up
+## Docker: the same setup on an x86 computer
 
-OpenVINS runs its whole update for an image inside the IMU callback. If an update takes longer than the time between
-images, two things show:
+`docker/` builds a ROS 2 Humble image for an x86 computer with an NVIDIA GPU (and the NVIDIA Container Toolkit), to
+build the repository and replay runs off the Jetson. It holds only the dependencies: every apt package of
+setup.yaml (read from setup.yaml itself), the CUDA 12.8 runtime with cuDNN 9, and ONNX Runtime 1.22.0's x64 GPU
+release, which `~/onnxruntime` points to. The repository is mounted at `~/holybro_vio` as on the Jetson, so
+setup.yaml and holybro_vio.yaml work unchanged. Ceres is Ubuntu's 2.0, as on the Jetson.
+
+```bash
+cd ~/holybro_vio
+docker compose -f docker/compose.yaml build        # once
+docker compose -f docker/compose.yaml run --rm --user "$(id -u):$(id -g)" --name holybro_vio holybro_vio
+# inside, once: the submodules, the agent, the workspace (onnxruntime has nothing to do in the image)
+./setup_workspace.py --config setup.yaml sources check onnxruntime agent build
+source ros2_ws/install/setup.bash
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 vio:=letvins   # a run copied into data/
+```
+
+- `--rm`: the container goes when its shell exits. `--user`: the files it writes into the repository are yours.
+- The workspace's build and the runs stay in the repository (`ros2_ws/`, `data/`); the agent's build, the logs and
+  CUDA's kernel cache in the volume `holybro_vio_home` (`docker volume rm holybro_vio_home` to start over).
+- Docker's own network: a replay's topics stay in the container and don't reach the drone. rviz2 needs
+  `xhost +local:` on the host first.
+- `check` says `CUDA NOT found`, `cuDNN headers NOT found` and warns about the RealSense udev rules: expected here.
+  The image has CUDA's and cuDNN's runtime libraries, which ONNX Runtime needs; nvcc and the headers are only for
+  building ONNX Runtime (the onnxruntime step), which the image doesn't need.
+- x86 only. On the Jetson everything runs natively.
+
+## Load: if the Jetson can't keep up
+
+OpenVINS runs on the CPU; LET-VINS runs LET-NET2 on the GPU and its tracking and back end on the CPU. The camera
+stays at 640x360x15 until the Jetson's load is measured (`top`, `tegrastats`): 30 Hz
+(`depth_module.infra_profile: 640x360x30`) is the next step if there is room, and the time offset holds as long as
+the exposure does.
+
+When an estimator is slower than the camera, two things show:
 - `delay` climbs above roughly 100-150 ms and stays there;
-- OpenVINS prints `[holybro_vio]: the update is slower than the camera: N image(s) dropped`. The patch then drops the
-  oldest waiting images (`max_camera_queue: 2`), so the estimate stays current instead of falling further behind.
+- the dropped-image warnings. OpenVINS's patch then drops the oldest waiting images (`openvins: max_camera_queue: 2`),
+  LET-VINS's the same (`letvins: max_image_queue: 2`), so the estimate stays current instead of falling further
+  behind.
 
-Steps, cheapest in accuracy first:
+First check the power mode (`sudo nvpmodel -q`: the highest), then, for OpenVINS, cheapest in accuracy first:
 
 1. `track_frequency: 8.0` in `config/openvins/estimator_config.yaml`: every second image (7.5 Hz).
 2. `num_pts: 100` (now 150), `max_slam: 15` (now 25).
@@ -921,101 +980,120 @@ Steps, cheapest in accuracy first:
 4. `openvins: camera: infra1` (monocular). This is roughly half the tracking work, but scale then comes from the IMU
    alone.
 
-Check with `top` on the companion (the driver and OpenVINS should leave some idle), and with the run's bag: the delay
-of each pose (when the bag received it minus its stamp) and the gaps between poses. Settings can be tried on a recorded
-run first (`replay.launch.py`, "Replay a run through OpenVINS").
+For LET-VINS: `max_cnt` (150 features) in `config/letvins/vins_settings.yaml`, `letvins: camera: infra1` (mono
+initialises from motion only), and `letvins: front_end: klt` tells whether LET-NET2 or the back end is the slow part.
+
+Try settings on a recorded run first ("Replay a run through the VIO"), and check with the run's bag: the delay of each
+pose (when the bag received it minus its stamp) and the gaps between poses.
 
 ## Settings worth knowing
 
-- **Time offset** `timeshift_cam_imu: 0.004104` (`config/openvins/estimator_config.yaml`): Kalibr on this D435i at
-  exposure 6000 us. If you change `depth_module.exposure`, it changes by about minus half the exposure change (the
-  image stamp is at the end of the exposure).
+**Both estimators**
+- **Time offset** 0.004104 s (`timeshift_cam_imu` in `config/openvins/estimator_config.yaml`, `td` in
+  `config/letvins/vins_settings.yaml`), fixed: Kalibr at exposure 6000 us, for the D435i it was calibrated on. If you
+  change `depth_module.exposure`, it changes by about minus half the exposure change (the image stamp is at the end of
+  the exposure). Another D435i unit needs its own td calibration.
+- **Extrinsics and intrinsics**: the driver's factory ones, from `camera_info` and `/tf_static`, read at each start,
+  fixed. No online calibration.
+- **Outdoors:** the camera settings are the lab's: manual exposure 6000 us, gain 16 (`camera.parameters` in
+  `holybro_vio.yaml`). In sunlight the infrared images may saturate: record a short run on the field first
+  (`record:=all`), look at the images, and lower `depth_module.exposure` until they don't. td was calibrated at
+  6000 us, and another exposure can shift it: if the VIO is off after the change, calibrate td again (Kalibr) at the
+  new exposure.
+- **IMU noise:** x10 OpenVINS's D455/BMI055 noise densities in `config/openvins/kalibr_imu_chain.yaml` (the random
+  walks unchanged), and the same values as VINS-Fusion's discrete ones (x sqrt(200)) in `vins_settings.yaml`. The x10
+  is for the propellers' vibration: with the stock values the filter trusts the shaken IMU too much, rejects the
+  camera's features as outliers and drifts on the IMU alone (after landing, for one). The X650's vibration is
+  unknown: replay a flight with both estimators before trusting either. If the estimate gets noisy or jumpy, the
+  noise is now too high; if the camera's features are dropped in flight (few per image) and it drifts on the IMU, too
+  low. The lasting fix is mechanical: damp the camera's mount.
+
+**OpenVINS**
 - **Initialisation:** static, with zero-velocity updates (`try_zupt`) until the first motion only
-  (`zupt_only_at_beginning: true`). It needs the drone still, so start it before arming: idle propellers shake the
-  IMU.
+  (`zupt_only_at_beginning: true`). It needs the drone still, so start it before arming.
   - While it stands still after initialising, the zero-velocity update holds it, and the poses come at 15 Hz (the
     patch's change 3).
-  - After the first motion there are no zero-velocity updates. When the drone stops again (after landing), only the
-    camera holds the estimate. In `hover_1` (2026-12-03), with OpenVINS's IMU noise, the camera updates had stopped
-    during the descent and the estimate drifted 10 m in the 15 s on the ground; replayed with the IMU noise x10 it
-    stayed within 2 cm ("Results so far"). A steady hover can
-    look as still to the camera as the ground does (OpenVINS's test is less than 0.5 px of image motion between
-    frames), so zero-velocity updates in flight could stop the estimate in the air. That is why they stay off after
-    the start.
-- **IMU noise** (`config/openvins/kalibr_imu_chain.yaml`): the accelerometer's and gyroscope's noise densities are 10x
-  OpenVINS's D455/BMI055 values (the Jackal uses them as they are); the random walks are unchanged.
-  - Why: the propellers shake the IMU. In `hover_1` (2026-12-03) its noise above ~10 Hz was 13x (accelerometer) and
-    11x (gyroscope) OpenVINS's values in the hover, ~25x at touchdown. With OpenVINS's values, OpenVINS trusted its
-    IMU prediction too much and rejected the camera's features as outliers: ~2 per image in flight, none from the
-    descent on, after which it ran on the IMU alone. The camera tracked fine throughout.
-  - If the estimate gets noisy or jumpy, the noise is now too high. The lasting fix is mechanical: damp the camera's
-    mount, so the propellers shake it less.
-- **Changes from the Jackal's OpenVINS config** are marked `holybro_vio` in `estimator_config.yaml`:
-  - verbosity WARNING (INFO prints ~15 lines per image; INFO also shows the initialisation)
-  - ZUPT only at the start
-  - a smaller state (max_slam 25, max_msckf_in_update 30)
-  - num_pts 150
-  - track_frequency 16 (every image of the 15 Hz camera)
-  - two OpenCV threads
+  - After the first motion there are no zero-velocity updates: when the drone stops again (after landing), only the
+    camera holds the estimate. A steady hover can look as still to the camera as the ground does (OpenVINS's test is
+    less than 0.5 px of image motion between frames), so zero-velocity updates in flight could stop the estimate in
+    the air. That is why they stay off after the start.
+- **Changes from the Jackal's OpenVINS config** are marked `holybro_vio` in `estimator_config.yaml`: verbosity WARNING
+  (INFO prints ~15 lines per image), ZUPT only at the start, a smaller state (max_slam 25, max_msckf_in_update 30),
+  num_pts 150, track_frequency 16 (every image of the 15 Hz camera), two OpenCV threads.
 - **OpenVINS's own tf** (global → imu at the IMU rate) is off (`openvins: publish_tf`): nothing on board uses it.
-- Edits to `launch/` and `config/` need no rebuild (`--symlink-install`), but they do need a `sync` from the laptop.
 
-## The OpenVINS patch
+**LET-VINS** (`letvins:` in `holybro_vio.yaml`, `config/letvins/vins_settings.yaml`)
+- `front_end: let` (KLT on LET-NET2's feature maps) or `klt` (VINS-Fusion's KLT on the images: a plain VINS-Fusion
+  with the same back end, for comparison); `let_device: cuda` or `cpu`; `max_image_queue`.
+- Poses at ~7.5 Hz from the 15 Hz camera (`multiple_thread 1`: the back end solves every second image).
+- Its `global` has another yaw than OpenVINS's (~90° apart on `hover_1`: VINS-Fusion's world yaw convention; both
+  are arbitrary): compare the two only after a yaw alignment.
+- `vio_pose` publishes its pose in `global` like OpenVINS's; no covariance (`std -`).
 
-`ros2_ws/src/holybro_vio/patches/openvins_drone_live.patch` changes `ov_msckf/src/ros/ROS2Visualizer.{cpp,h}` and one
-line of `ov_msckf/src/core/VioManager.h`:
+Edits to `launch/` and `config/` need no rebuild (`--symlink-install`).
+
+## The patches
+
+**`patches/openvins_drone_live.patch`** changes `ov_msckf/src/ros/ROS2Visualizer.{cpp,h}` and one line of
+`ov_msckf/src/core/VioManager.h`:
 
 1. **IMU queue.** The IMU subscription keeps 1000 messages, as the ROS 1 node's queue does. Stock v2.7 uses
    `SensorDataQoS()`, which keeps 5. The update runs inside the IMU callback, and all of the node's callbacks share
    one mutually exclusive group, so IMU messages wait during an update. With 5 places, any update longer than 25 ms
-   loses IMU data. On the laptop updates are shorter than that; on the Atom they won't be.
+   loses IMU data.
 2. **Camera queue limit.** The node parameter `max_camera_queue` (from `holybro_vio.yaml`) caps the camera queue; 0
    means no limit, as in stock OpenVINS.
-3. **Poses at rest.** `VioManager::initialized()` is true as soon as the initialiser has succeeded.
-   - **Stock behaviour:** stock OpenVINS also waits for its first feature update. That update needs 5 clones (stored
-     past camera poses). A drone that initialises standing still gets zero-velocity updates instead, and those add no
-     clones. So stock OpenVINS publishes nothing until the drone first moves.
-   - **Seen in `hover_1` (2026-12-03):** 60 s on the ground without a pose, although OpenVINS had initialised. The
-     first pose came 1.8 s after the motors started.
-   - **With the change:** the poses come on the ground. You can see that OpenVINS is up before arming, and PX4 will
-     need vision data before arming once OpenVINS feeds it.
+3. **Poses at rest.** `VioManager::initialized()` is true as soon as the initialiser has succeeded. Stock OpenVINS
+   also waits for its first feature update, which needs 5 clones; a drone that initialises standing still gets
+   zero-velocity updates instead, which add none. So stock OpenVINS publishes nothing until the drone first moves.
+   With the change the poses come on the ground, so you can see that the VIO is up before arming.
 
-## Results so far
+**`patches/letvins_ros2.patch`** is the ROS 2 port of LET-NET2's VINS-Fusion with ONNX Runtime (from the laptop's
+vio_humble work, unchanged). **`patches/letvins_jetson.patch`** on top of it: camera_models as an ament package, the
+ONNX Runtime path (`ONNXRUNTIME_ROOTDIR`) + RPATH, no result file, and the parameters `publish_tf`, `publish_path`
+and `max_image_queue`; it also prints `subscribed: ...` once LET-NET2 is warm and the subscriptions are up.
 
-### `hover_1` (2026-12-03): hover at ~1.1 m in a classroom, RC Position mode, `record:=all`
+## What has been checked
 
-Live, and replayed on the companion at `rate:=0.5` (plots in `data/hover_1_replay_2026-12-03_17-00-05/` and
-`data/hover_1_noise10/` on the laptop):
+In the laptop's Humble container (vio_humble image: x86, an RTX GPU, Ubuntu's OpenCV 4.5, Ceres 2.1, ONNX Runtime
+1.22.0's x86 GPU release), 2026-12-10, on a copy of the repository. This checks the code, the patches and the build
+on x86-64; the Jetson is aarch64 (ARM), and its own parts are untested ("Not tested / open"):
 
-| | live (OpenVINS's IMU noise) | replay, same settings | replay, IMU noise x10 |
-|---|---|---|---|
-| poses on the ground before take-off | none (before the patch's change 3) | from +2 s, held at 0 | from +2 s, held at 0 |
-| hover height | 0.9 m | 1.12 m | 1.13 m |
-| height at touchdown | −0.6 m | −0.37 m | −0.05 m |
-| drift in the 15 s on the ground after landing | 10 m | 9.3 m | 0.02 m |
-| SLAM features from touchdown on | (not recorded) | 0 | 22-25 |
+- `sources`: both LET-VINS patches apply to LET-NET2 4713802 and the model is copied in. `check` reports as intended.
+- `build`: all 8 packages build (camera_models, ov_core, ov_init, ov_msckf, holybro_vio, let_vins, px4_msgs,
+  px4_offboard_tests), 7 min with 8 jobs. let_vins finds ONNX Runtime through its RPATH.
+- `agent`: the standalone build (with ROS sourced in the shell) installs MicroXRCEAgent with its own Fast-DDS
+  2.14.8; `agent.launch.py` starts it on UDP 8888.
+- All 11 launch files parse; the offboard nodes import and run on Humble's rclpy (waiting for PX4's telemetry);
+  rate_hover_test, rate_teleop and vel_to_rates refuse `hover_thrust: SET-ME`.
+- Replays of `hover_1` (a 120 s D435i hover, `record:=all`) at 1x:
 
-- **The CPU wasn't the cause.** At half speed OpenVINS processed every image and still went wrong where the flight
-  did. At full speed the Atom is slower (150-220 ms delay in flight, 38 images skipped) but gives the same estimate
-  within 0.3 m.
-- **The camera wasn't the cause.** An offline KLT tracker on the recorded images kept 150 features, almost all of them
-  RANSAC inliers, through the descent and touchdown.
-- **The IMU noise was.** The propellers' vibration made the IMU ~10x noisier than OpenVINS's values (see "IMU
-  noise" under "Settings worth knowing"). OpenVINS then trusted the IMU too much, dropped its SLAM features during
-  the descent and ran on the IMU alone from there. With the noise x10 it keeps them through touchdown.
-- **No effect:** `fi_max_baseline: 200` (triangulation limit). The features OpenVINS used were already 4-5 m away.
-- **Open:**
-  - Only ~2 MSCKF features per image in flight, with either noise setting. The cause is unknown, and it doesn't
-    seem to hurt.
-  - No ground truth: the estimate's hover height and landing spot (0.2 m from take-off) are unchecked. The PX4 log
-    or mocap would settle them. `ground_truth:=mocap` (2026-12-04) records the mocap's camera pose with the run; not
-    flown yet.
-  - The x10 noise is tested in replays at half speed only. Next: a replay at `rate:=1.0`, then a flight with
-    `record:=all`.
+  | | poses | path | max height | final position |
+  |---|---|---|---|---|
+  | `vio:=openvins` | 14.9 Hz | 14.1 m | 1.63 m | (-0.19, 0.05, -0.05) m |
+  | `vio:=letvins` | 7.5 Hz | 13.1 m | 1.47 m | (0.08, -0.36, -0.02) m |
 
-## Not done yet
+  After a yaw-only alignment the two agree to 0.11 m RMS (max 0.26 m, height 0.04 m); LET-VINS's `global` is
+  turned ~-92° in yaw from OpenVINS's. No GT for hover_1, so this says they agree, not which is right.
+  LET-VINS: LET-NET2 2 ms per image on that GPU, front end ~14 ms per stereo frame, 15 Hz kept, no drops. LET-NET2's
+  first inference took 37 s (CUDA compiling kernels for the laptop's Blackwell GPU); the player waits for it.
+- Found and fixed by these runs: `letvins_start.py` wasn't executable (with `--symlink-install` the installed script
+  is the source file); px4_offboard_tests' package.xml had been left out.
+- Again with Ubuntu's Ceres 2.0 (the Jetson's apt version, and the Docker image's) instead of 2.1, on a fresh clone
+  of the pushed branch, set up as the Docker image is (setup.yaml's apt list, `~/onnxruntime` linked to the release):
+  `sources check onnxruntime agent build` pass, all 8 packages build (11 min), and the `hover_1` replays give the
+  same: OpenVINS 15 Hz, 14.1 m, final (-0.19, 0.05, -0.05) m; LET-VINS 7-8 Hz, 13.1 m, final (0.08, -0.39, -0.02) m.
 
+## Not tested / open
+
+- Everything on the X650 and the Jetson: the ONNX Runtime build (aarch64, CUDA), LET-NET2's speed on the Orin Nano,
+  the D435i's IMU through apt's librealsense on the Jetson, the baseboard's Ethernet addresses.
+- The X650's hover thrust, vibration (IMU noise), and the heights in the configs for your field.
+- PX4 v1.17's message definitions against px4_msgs release/1.17 on the real firmware.
+- The kit GPS's wander at these low heights and small fences (no RTK).
+- The camera's exposure outdoors, and td at that exposure.
+- The X650's mocap rigid body, and where the camera sits on it.
 - VIO vs RTK GNSS (`/gps/fix`): local ENU, the ANT1 → camera lever arm, RTK_FIXED only ("RTK GNSS").
-- Feeding PX4 (`/fmu/in/vehicle_visual_odometry` through the uXRCE-DDS agent).
-- A live view on the laptop over the Wi-Fi (replays are viewed with `config/view.rviz`).
+- Feeding the VIO to PX4 (`/fmu/in/vehicle_visual_odometry`): not needed while PX4 flies on its GPS; only for
+  flights without GPS (indoors).
 - Loop closure.

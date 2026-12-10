@@ -8,7 +8,7 @@ Reads <run>/bag; the topics are the run's own settings (<run>/holybro_vio.yaml: 
 Both paths are in the VIO's world frame `global` and start at the same pose (gt_pose.py anchors the GT on the VIO's
 first pose), so they are plotted as recorded, without any alignment.
 - Time offset (GT stamp - VIO stamp for the same instant): the shift that best lines up the two paths' speeds (which
-  don't depend on how the paths are turned). The VIO is stamped with the camera's capture time on the companion's
+  don't depend on how the paths are turned). The VIO is stamped with the camera's capture time on the Jetson's
   clock, the GT with the time the laptop's mocap client received each pose on the laptop's clock: the offset is the
   clocks' difference plus the mocap's own delay.
 - RMSE and max: |VIO - GT position| at each VIO camera pose, the GT interpolated at the VIO stamp + the offset; no
@@ -88,7 +88,7 @@ def time_offset(vio, gt):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("run", help="the run's folder, e.g. ~/holybro_vio/data/teleop_with_mocap_gt")
+    ap.add_argument("run", help="the run's folder, e.g. ~/holybro_vio/data/mocap_hover_1")
     ap.add_argument("out", help="the figure to write, e.g. <run>/vio_vs_gt.png")
     a = ap.parse_args()
     run = os.path.abspath(os.path.expanduser(a.run))

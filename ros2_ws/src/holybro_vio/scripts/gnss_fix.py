@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The UM982's RTK position and dual-antenna heading as gps_msgs/GPSFix, from its output on the companion's USB.
+"""The UM982's RTK position and dual-antenna heading as gps_msgs/GPSFix, from its output on the Jetson's USB.
 
 The Unicore UM982 (dual antenna) is read over its USB serial port. Checksums are checked (the Unicore logs' CRC-32 too);
 these are used:
@@ -42,7 +42,7 @@ RTCM corrections (--rtcm-udp-port > 0): every UDP datagram that arrives on that 
 is. QGC's RTK corrections page sends its NTRIP stream there with "Forward corrections over UDP" (address: this
 computer, port: this one). 0: no input (the receiver gets its corrections some other way).
 
-Safety, as the Vision's /dev/ttyUSB0 is the FT231 to the flight controller (PX4's uXRCE-DDS agent):
+Safety, as another serial device (a USB-serial link to the flight controller, ...) may sit on a similar name:
   - the port is not opened while another process has it open (among those this user may look at in /proc)
   - nothing is written to it (--send, RTCM) before a valid NMEA sentence or Unicore log has come from it
 
@@ -243,8 +243,8 @@ class GnssFix:
                 by_id = sorted(os.listdir("/dev/serial/by-id")) if os.path.isdir("/dev/serial/by-id") else []
                 error = "%s not found (unplugged?); /dev/serial/by-id has: %s" % (a.port, ", ".join(by_id) or "nothing")
             elif held:
-                error = ("%s is open in %s: not opened. Is it the receiver? On the Vision /dev/ttyUSB0 is the flight "
-                         "controller's link (PX4's uXRCE-DDS agent)" % (a.port, ", ".join(held)))
+                error = ("%s is open in %s: not opened. Is it the receiver? (ls -l /dev/serial/by-id/)"
+                         % (a.port, ", ".join(held)))
             else:
                 try:
                     ser = serial.Serial(a.port, a.baud, timeout=0.2, exclusive=True)

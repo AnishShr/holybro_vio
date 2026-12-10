@@ -49,7 +49,7 @@ def installed(script):
     """Raises unless the package's script is installed: a new script is installed only by a build"""
     exe = os.path.join(get_package_prefix("holybro_vio"), "lib", "holybro_vio", script)
     if not os.access(exe, os.X_OK):
-        raise RuntimeError("%s isn't installed or isn't executable: build on the companion again (README step 3); "
+        raise RuntimeError("%s isn't installed or isn't executable: build on the Jetson again (README: The Jetson); "
                            "if it is there, chmod +x the script in scripts/" % exe)
 
 

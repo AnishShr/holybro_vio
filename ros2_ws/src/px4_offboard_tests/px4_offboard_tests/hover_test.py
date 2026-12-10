@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """PX4 hover test over uXRCE-DDS: take off, hold, land, then stop sending.
 
-Written for PX4 v1.14 (px4_msgs release/1.14); runs on v1.17 (release/1.17) with its topic names in the config.
+For the X650's PX4 v1.17 (px4_msgs release/1.17), with its topic names in the config.
 
-Unlike px4_controller's offboard_position_controller.py, this node sends Offboard setpoints only
+Unlike a controller that streams setpoints all the time, this node sends Offboard setpoints only
 while PX4 is armed and in Offboard mode. As soon as PX4 leaves Offboard (its own
 Land, an RC takeover, a failsafe) the node stops publishing. PX4's other modes
 and the pilot never compete with this node's setpoints.
@@ -13,8 +13,8 @@ All settings live in a YAML file (default: this package's config/hover_test.yaml
     ros2 launch px4_offboard_tests hover_test.launch.py [config:=...] [dry_run:=true]
     ros2 run px4_offboard_tests hover_test [--config my.yaml] [--dry-run]
 
-It also runs as a lone file, without this package installed (e.g. copied into px4_controller/scripts on the
-drone): only px4_msgs (release/1.14) must be sourced, and --config is then required.
+It also runs as a lone file, without this package installed: only px4_msgs (release/1.17) must be sourced, and
+--config is then required.
 
     python3 hover_test.py --config hover_test.yaml [--dry-run]
 """

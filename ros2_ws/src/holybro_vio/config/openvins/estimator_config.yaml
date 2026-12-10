@@ -1,8 +1,8 @@
 %YAML:1.0 # need to specify the file type at the top!
 
-# OpenVINS v2.7 on the PX4 Vision's D435i, live on the UP Core. Starts from the Jackal's stereo_vio settings
+# OpenVINS v2.7 on the X650's D435i, live on the Jetson Orin Nano (CPU). Starts from the Jackal's stereo_vio settings
 # (vins_visual_inertial_odometry, config/openvins/: OpenVINS's rs_d455 + static calibration), with the changes for a
-# drone and a slow CPU marked "holybro_vio". openvins_start.py copies this folder into the run's folder at each start,
+# drone marked "holybro_vio". openvins_start.py copies this folder into the run's folder at each start,
 # writes kalibr_imucam_chain.yaml there from the camera (camera_info, /tf_static), sets the IMU topic in
 # kalibr_imu_chain.yaml, and sets max_cameras, use_stereo and record_timing_information (false) here.
 # Everything else is read from this file: edit it to tune (no rebuild). No colons in comments after values (OpenCV
@@ -22,7 +22,7 @@ timeshift_cam_imu: 0.004104 # [s] td, image stamp + td = IMU clock. Kalibr on th
 calib_imu_intrinsics: false # if imu intrinsics should be calibrated (rotation and skew-scale matrix)
 calib_imu_g_sensitivity: false # if gyroscope gravity sensitivity (Tg) should be calibrated
 
-# holybro_vio, a smaller state for the Atom (Jackal 11 / 50 / 25 / 40). The update's cost grows with the state size
+# holybro_vio, a smaller state (Jackal 11 / 50 / 25 / 40), to keep up with the camera on board. The update's cost grows with the state size
 # (15 + 6 x clones + 3 x SLAM features)
 max_clones: 11 # how many clones in the sliding window
 max_slam: 25 # holybro_vio, number of features in our state vector
@@ -98,7 +98,7 @@ grid_y: 5 # extraction sub-grid count for vertical direction (uniform tracking)
 min_px_dist: 15 # distance between features (features near each other provide less information)
 knn_ratio: 0.70 # descriptor knn threshold for the top two descriptor matches
 # holybro_vio, images closer together than 1/track_frequency are skipped before tracking. 16 with the 15 Hz camera
-# uses every image; 8 uses every second one (7.5 Hz) if the Atom can't keep up with 15
+# uses every image; 8 uses every second one (7.5 Hz) if the CPU can't keep up with 15
 track_frequency: 16.0
 downsample_cameras: false # will downsample image in half if true
 num_opencv_threads: 2 # holybro_vio, the two cameras are tracked in parallel; the other cores are for the driver and the IMU

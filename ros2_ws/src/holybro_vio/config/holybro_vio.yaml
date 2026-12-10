@@ -1,21 +1,19 @@
-# holybro_vio, branch jetson_x650: OpenVINS or LET-VINS live on the Holybro X650's companion (Jetson Orin Nano on the
+# holybro_vio, branch jetson_x650: OpenVINS or LET-VINS live on the Holybro X650's companion (a Jetson Orin Nano on the
 # Pixhawk Jetson Baseboard: 6 Arm cores, an Ampere GPU; JetPack 6.2 = Ubuntu 22.04, ROS 2 Humble) with a RealSense
 # D435i. Read by launch/realsense.launch.py, openvins.launch.py, letvins.launch.py, holybro_vio.launch.py,
 # replay.launch.py and gnss.launch.py (config:=, a file name in this folder or a path). Every key is required; the
 # launch files have no settings of their own. The estimators' own settings are in config/openvins/ and config/letvins/
 # (openvins.template, letvins.template below). Installed with --symlink-install: edits here need no rebuild.
-# The values below are the PX4 Vision's (main branch), where they were flown, unless marked jetson_x650: nothing has
-# run on the X650 yet.
+# Nothing has run on the X650 yet: the values are the first ones to try there.
 
 # Set for every process these launch files start
 dds:
-  domain_id: 10            # the drone's domain: PX4's (UXRCE_DDS_DOM_ID 10 on the X650, README) and the offboard
-                           # tests' (px4_offboard_tests configs), as on the PX4 Vision
+  domain_id: 10            # the drone's domain: PX4's (UXRCE_DDS_DOM_ID 10, README "PX4") and the offboard tests'
+                           # (px4_offboard_tests configs)
   localhost_only: false    # false: the laptop can see the topics and send the mocap (ground_truth:=mocap); subscribe
                            # to poses only there (pose.topic), never images. true: nothing of this leaves the Jetson
 
-# realsense.launch.py: realsense2_camera_node, with these parameters (as d435i_bringup's infra_imu.yaml and the
-# PX4 Vision companion's realsense_wifi.yaml, which ran there)
+# realsense.launch.py: realsense2_camera_node, with these parameters (as d435i_bringup's infra_imu.yaml)
 camera:
   namespace: /             # with name camera: /camera/infra1/image_rect_raw, /camera/infra2/..., /camera/imu
   name: camera
@@ -23,8 +21,8 @@ camera:
     camera_name: camera    # frame ids: camera_link, camera_infra1_optical_frame, camera_imu_optical_frame, ...
 
     # Both infrared cameras, no colour, no depth. 640x360 (same field of view as 848x480, 57 % of the pixels) at
-    # 15 Hz: the PX4 Vision's (the Atom's limit). jetson_x650: kept until the Orin Nano is measured (README, CPU);
-    # 30 Hz is the next step (640x360x30), and the Kalibr td stays valid as long as the exposure does
+    # 15 Hz, until the Orin Nano's load is measured (README "Load: if the Jetson can't keep up"); 30 Hz is the next
+    # step (640x360x30), and the Kalibr td stays valid as long as the exposure does
     enable_color: false
     enable_depth: false
     enable_infra1: true
@@ -121,17 +119,17 @@ replay:
 # replay with ground_truth:=mocap places it again)
 ground_truth:
   topic: /holybro_vio/gt_camera_pose      # nav_msgs/Odometry, as pose.topic (covariance zeros)
-  mocap_topic: /vrpn_mocap/holybro_px4/pose  # geometry_msgs/PoseStamped of the drone's rigid body (vrpn_mocap). It must
-                                          # reach this computer's domain: from a mocap client on another computer
+  mocap_topic: /vrpn_mocap/holybro_x650/pose  # geometry_msgs/PoseStamped of the drone's rigid body (vrpn_mocap; the
+                                          # rigid body holybro_x650 in Motive, tools/mocap_laptop.yaml rigid_body). It
+                                          # must reach this computer's domain: from a mocap client on another computer
                                           # (the laptop) only with dds.localhost_only false
   max_rate: 60                            # [Hz] topic at most this often (the mocap runs at ~240 Hz; the laptop's
                                           # tools/mocap_laptop.launch.py sends it at <= 60): 740 bytes each, so
                                           # ~45 KB/s in the bag at 60 Hz (the VIO's poses: ~18)
   # Where the camera sits on the rigid body: the pose of frame (in the driver's /tf_static tree) in the rigid body's
-  # frame. Not measured. The rotation: the rigid body holybro_px4 had camera_link's axes (x forward, z up) within
-  # ~1 deg in mocap_calm_1 (2026-11-10); if it was created again since, check it. A wrong rotation turns the whole GT
-  # path (gt_pose's tilt check at the start shows roll and pitch errors); a wrong xyz moves the GT by about |xyz| times
-  # the rotation since the start (10 cm and 30 deg: 5 cm)
+  # frame. Not measured: create the rigid body with camera_link's axes (x forward, z up). A wrong rotation turns the
+  # whole GT path (gt_pose's tilt check at the start shows roll and pitch errors); a wrong xyz moves the GT by about
+  # |xyz| times the rotation since the start (10 cm and 30 deg: 5 cm)
   frame: camera_link
   xyz: [0.0, 0.0, 0.0]                    # [m]
   rpy: [0.0, 0.0, 0.0]                    # [deg] roll, pitch, yaw: R = Rz(yaw) Ry(pitch) Rx(roll)
@@ -140,18 +138,17 @@ ground_truth:
                                           # and gt_pose.py anchors on the VIO's first pose only then
 
 # gnss.launch.py (holybro_vio.launch.py gnss:=true): scripts/gnss_fix.py reads the UM982 (dual antenna) on the
-# companion's USB and publishes gps_msgs/GPSFix on topic, one per GGA epoch: ANT1's position (RTK when the receiver gets
+# Jetson's USB and publishes gps_msgs/GPSFix on topic, one per GGA epoch: ANT1's position (RTK when the receiver gets
 # corrections: status.status 19 RTK fixed, 20 RTK float), its uncertainty (GST) and, in track, the drone's heading from
 # the two antennas (deg from true north, clockwise; NOT the course over ground), NaN when that epoch's heading isn't
-# fixed. header.stamp = when the fix arrived on the companion, time = the fix's UTC time. openvins.launch.py gnss:=true
+# fixed. header.stamp = when the fix arrived on the Jetson, time = the fix's UTC time. openvins.launch.py gnss:=true
 # records topic in the run's bag (~8 KB/s at 20 Hz). README "RTK GNSS"
 gnss:
   topic: /gps/fix
   frame_id: gnss_ant1             # header.frame_id: the position is ANT1's (the UM982's primary antenna); not on /tf
-  port: /dev/serial/by-id/SET-ME  # the UM982's USB serial port: ls -l /dev/serial/by-id/ with it plugged in. NOT
-                                  # /dev/ttyUSB0: on the Vision that was the FT231 to the flight controller (the X650
-                                  # talks to PX4 over the baseboard's Ethernet), and ttyUSB numbers follow the plugging
-                                  # order. The launch refuses to start while this doesn't exist
+  port: /dev/serial/by-id/SET-ME  # the UM982's USB serial port: ls -l /dev/serial/by-id/ with it plugged in. Not a
+                                  # /dev/ttyUSB* name: those follow the plugging order. The launch refuses to start
+                                  # while this doesn't exist
   baud: 115200                    # the rate of the UM982 COM port behind its USB (115200 on the Jackal)
   reconnect: 2.0                  # [s] between tries to open the port (unplugged, busy)
   # Commands written to the receiver each time the port opens, once its output has come (its replies are printed).
@@ -170,7 +167,6 @@ gnss:
   max_age: 1.5                    # [s] GST / RMC / GSA this much older than the GGA aren't used (they may come at 1 Hz)
   rtcm_udp_port: 13330            # RTCM corrections arriving on this UDP port are written to the receiver. QGC on the
                                   # laptop sends its NTRIP stream there: RTK corrections page, "Forward corrections
-                                  # over UDP", address = the Jetson's (the PX4 Vision's was 192.168.4.2), this port.
-                                  # 0: none (the receiver gets them some
-                                  # other way, e.g. its own NTRIP client)
+                                  # over UDP", address = the Jetson's, this port. 0: none (the receiver gets them
+                                  # some other way, e.g. its own NTRIP client)
   period: 1.0                     # [s] status line

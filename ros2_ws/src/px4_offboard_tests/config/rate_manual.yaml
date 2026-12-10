@@ -2,7 +2,7 @@
 # on the Holybro X650 (Pixhawk 6X on the Pixhawk Jetson Baseboard, PX4 v1.17.0) from its Jetson Orin Nano
 # (ROS 2 Humble, px4_msgs release/1.17: this repository's submodule; the uXRCE-DDS agent: agent.launch.py).
 # Every key is required. jetson_x650, new: not flown on the X650 yet. PX4 setup (parameters, COM_OF_LOSS_T,
-# the GPS for the local position): JETSON_X650.md "2. PX4".
+# the GPS for the local position): README "PX4".
 #
 # Heights for an open field (no obstacles above 0.5 m within the fence): the drone takes off to 1.5 m, the
 # abort band is 0.5-3.0 m above the take-off point, the fence 4 m around it.
@@ -79,7 +79,7 @@ keys:
   rate_dps: {roll_pitch: 30.0, yaw: 45.0}   # the rate of one key pulse
   pulse_s: 0.1              # one press = this long at that rate: 3 deg roll / pitch, 4.5 deg yaw per tap
   hover_thrust: SET-ME      # T at start and on h: the X650's normalized hover thrust, as in rate_hover_test.yaml
-                            # (JETSON_X650.md "3. Hover thrust"). Not a number = rate_keys refuses to start
+                            # (README "Hover thrust"). Not a number = rate_keys refuses to start
   thrust_step: 0.01         # one press of i / k: 9.81 * 0.01 / hover_thrust m/s^2 up / down (0.13 at 0.74)
   # One key per action: a character, or up / down / left / right / space
   layout:

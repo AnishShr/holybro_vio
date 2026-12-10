@@ -1,25 +1,23 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<!-- Fast DDS profile for the LAPTOP's shells (Jazzy, or Humble), not the companion's: it lets them find the drone's
-     companion (192.168.4.2) on domain 10. In every laptop shell that sends to or reads from the drone, the mocap
-     client included:
+<!-- Fast DDS profile for the LAPTOP's shells (Jazzy, or Humble), not the Jetson's: it lets them find the X650's Jetson
+     on domain 10 when the laptop's multicast doesn't reach it. SET-ME below: the Jetson's address on the network the
+     laptop shares with it (tools/mocap_laptop.launch.py refuses to start until it is set). In every laptop shell that
+     sends to or reads from the drone, the mocap client included:
        export ROS_DOMAIN_ID=10 FASTRTPS_DEFAULT_PROFILES_FILE=~/holybro_vio/ros2_ws/src/holybro_vio/config/fastdds_laptop.xml
      and no ROS_STATIC_PEERS, ROS_LOCALHOST_ONLY or ROS_AUTOMATIC_DISCOVERY_RANGE in that shell; RMW_IMPLEMENTATION
-     unset (Fast DDS: another RMW ignores this file). Each new shell needs it again (README "The environment, for
-     the GT to cross the Wi-Fi").
-     Why: the laptop is on the lab cable (its default route) and the pixhawk4 Wi-Fi; its multicast leaves by the cable,
-     so neither computer discovers the other by default. Unicast announcements to the companion fix that: the companion
-     learns the laptop's address from them and answers, so nothing changes on the companion.
-     Instead of ROS_STATIC_PEERS=192.168.4.2: an address without a port is announced to the first N DDS participants on
-     that computer, N = maxInitialPeersRange, Fast DDS's default 4 (which ROS_STATIC_PEERS keeps). The companion runs more
-     processes than that (PX4 agent, camera, OpenVINS, vio_pose, gt_pose, the recorder, the ros2 daemon, ...), and the
-     ones past the 4th never hear about the laptop. 2026-12-07: with ROS_STATIC_PEERS the companion's `ros2 topic list`
-     didn't show /vrpn_mocap/holybro_px4/pose from the laptop's mocap client; with this profile it did.
+     unset (Fast DDS: another RMW ignores this file). Each new shell needs it again (README "DDS").
+     Why: a laptop on two networks (the lab's cable as its default route, and the drone's network) sends its multicast
+     out by the default route, so neither computer discovers the other. Unicast announcements to the Jetson fix that:
+     the Jetson learns the laptop's address from them and answers, so nothing changes on the Jetson.
+     Instead of ROS_STATIC_PEERS=<Jetson>: an address without a port is announced to the first N DDS participants on
+     that computer, N = maxInitialPeersRange, Fast DDS's default 4 (which ROS_STATIC_PEERS keeps). The Jetson runs more
+     processes than that (PX4's agent, the camera, the VIO, vio_pose, gt_pose, the recorder, the tests, the ros2
+     daemon, ...), and the ones past the 4th would never hear about the laptop.
      initialPeersList replaces the default announcement address, so domain 10's multicast address (239.255.0.1, port
      7400 + 250 x 10 = 9900) is listed too: processes on the laptop keep finding each other. Domain 10 only.
      non_blocking_send: a message the UDP socket can't take right away (the Wi-Fi's queue is full) is dropped instead of
-     the sender waiting for room. Waiting most likely held up the mocap client: it stopped reading the mocap PC for
-     0.1-0.5 s at a time, then stamped the queued poses late (the GT ~94 ms late on average in
-     teleop_with_mocap_gt_synced, 2026-12-07). The mocap is best effort anyway.
+     the sender waiting for room, so a congested Wi-Fi can't hold up the mocap client and delay its stamps. The mocap
+     is best effort anyway.
      The transports are otherwise Fast DDS's defaults (shared memory + UDPv4). -->
 <profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
   <transport_descriptors>
@@ -41,7 +39,7 @@
         <initialPeersList>
           <locator>
             <udpv4>
-              <address>192.168.4.2</address>
+              <address>SET-ME</address>
             </udpv4>
           </locator>
           <locator>
