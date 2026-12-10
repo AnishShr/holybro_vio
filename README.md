@@ -502,11 +502,43 @@ stamp is the mocap message's. Nothing goes on `/tf`: the GT is not part of the t
     companion" under DDS below) is set for both processes, whatever the shell has.
   - It prints `Created new tracker holybro_px4`. `VRPN connection is bad`, over and over, means the connection to
     the mocap PC broke: restart it, and run only one mocap client at a time.
-  - **Check on the laptop**, from another shell: the export the launch prints, then `ros2 topic hz
-    /vrpn_mocap/holybro_px4/pose`: ~50-60 Hz (`/vrpn_mocap_raw/holybro_px4/pose`: ~240).
 - The companion then needs `dds: localhost_only: false` in `holybro_vio.yaml` (the default). The launch says so when
   it is `true`.
   With `false`, the laptop sees every topic: subscribe to poses only, never images.
+
+**The environment, for the GT to cross the Wi-Fi.** Both sides must be on domain 10 and the laptop must find the
+companion (its multicast leaves by the lab cable: "The laptop and the companion" under DDS below):
+- **Laptop, the mocap launch:** nothing to set. It sets `ROS_DOMAIN_ID` 10 and `FASTRTPS_DEFAULT_PROFILES_FILE`
+  (`fastdds_laptop.xml`) for its own two processes and unsets `ROS_STATIC_PEERS`, `ROS_LOCALHOST_ONLY` and
+  `ROS_AUTOMATIC_DISCOVERY_RANGE` for them, whatever the shell has. Only for them: the terminal itself is unchanged.
+- **Laptop, every other terminal** that reads the mocap or the drone's topics (checks, rviz on live topics): set the
+  same in that terminal, as below. A plain terminal (Jazzy's domain 0, no profile) sees neither the mocap launch's
+  topics nor the drone's. The settings last for that terminal only: repeat them in each new one.
+- **Companion:** the launches set domain 10 and `localhost_only: false` from `holybro_vio.yaml`; a plain ssh shell
+  needs `export ROS_DOMAIN_ID=10 ROS_LOCALHOST_ONLY=0` (check below).
+- **Both:** `RMW_IMPLEMENTATION` unset (or `rmw_fastrtps_cpp`): Fast DDS, the default on Humble and Jazzy. The profile
+  is a Fast DDS file; another RMW ignores it.
+- **Clocks:** chrony, below.
+
+**Check on the laptop**, in a second terminal while the mocap launch runs (the launch prints the same `unset` and
+`export` line):
+```bash
+source /opt/ros/jazzy/setup.bash
+unset ROS_STATIC_PEERS ROS_LOCALHOST_ONLY ROS_AUTOMATIC_DISCOVERY_RANGE
+export ROS_DOMAIN_ID=10 FASTRTPS_DEFAULT_PROFILES_FILE=~/holybro_vio/ros2_ws/src/holybro_vio/config/fastdds_laptop.xml
+ros2 daemon stop                                       # a daemon started with other settings sees nothing
+ros2 topic list | grep vrpn                            # /vrpn_mocap/... and /vrpn_mocap_raw/... (holybro_px4/pose)
+ros2 topic hz /vrpn_mocap_raw/holybro_px4/pose         # ~240 Hz: the client reads the mocap PC
+ros2 topic hz /vrpn_mocap/holybro_px4/pose             # ~50-60 Hz: what goes to the drone
+ros2 topic echo /vrpn_mocap/holybro_px4/pose --once    # frame_id world, the rigid body's position in metres
+ros2 topic list | grep holybro_vio                     # the drone's topics: only while its launch runs
+```
+- These subscriptions stay on the laptop: neither topic crosses the Wi-Fi for them.
+- The raw topic at 0 Hz: the client gets nothing from the mocap PC (the server and port, the rigid body tracked and
+  streamed in Motive). The raw topic fine but `/vrpn_mocap/...` at 0 Hz: the throttle isn't running
+  (`ros-jazzy-topic-tools` installed?).
+- The mocap topics there but no `/holybro_vio/...` while the drone's launch runs: the laptop doesn't find the
+  companion (on the `pixhawk4` Wi-Fi? the export in this terminal?).
 - **Check on the companion**, before starting the launch:
   ```bash
   export ROS_DOMAIN_ID=10 ROS_LOCALHOST_ONLY=0; ros2 daemon stop
@@ -603,11 +635,14 @@ laptop shell that should see the drone (and for the mocap client), give DDS the 
 `config/fastdds_laptop.xml`:
 
 ```bash
-unset ROS_STATIC_PEERS ROS_LOCALHOST_ONLY
+unset ROS_STATIC_PEERS ROS_LOCALHOST_ONLY ROS_AUTOMATIC_DISCOVERY_RANGE
 export ROS_DOMAIN_ID=10 FASTRTPS_DEFAULT_PROFILES_FILE=~/holybro_vio/ros2_ws/src/holybro_vio/config/fastdds_laptop.xml
 ros2 daemon stop
 ros2 topic hz /camera/infra1/camera_info      # 15 Hz when the camera runs
 ```
+
+- For that terminal only: a new terminal needs the three lines again. `RMW_IMPLEMENTATION` unset (Fast DDS): another
+  RMW ignores the profile.
 
 - Why not `ROS_STATIC_PEERS=192.168.4.2`: it announces the laptop to the companion's first 4 DDS processes only. The
   companion runs more (PX4 agent, camera, OpenVINS, `vio_pose`, `gt_pose`, the recorder, `ros2` commands), and the
@@ -624,7 +659,9 @@ ros2 topic hz /camera/infra1/camera_info      # 15 Hz when the camera runs
 Copy the run back first (step 7). The bags are plain ROS 2 bags (Humble, sqlite3), which the laptop's ROS 2 (Jazzy)
 plays as they are; nothing needs to be built there.
 
-**In rviz**, two terminals:
+**In rviz**, two terminals, both **without** the drone's environment (`ROS_DOMAIN_ID` 10 and the laptop profile,
+"The environment, for the GT to cross the Wi-Fi"): with it, a replay sends its poses and `/tf` to the drone too, if
+it is on. A new terminal, or `unset ROS_DOMAIN_ID FASTRTPS_DEFAULT_PROFILES_FILE`.
 
 ```bash
 # terminal 1: rviz with the view (start it first, so it sees the run from the beginning)

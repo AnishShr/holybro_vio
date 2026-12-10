@@ -3,7 +3,9 @@
      companion (192.168.4.2) on domain 10. In every laptop shell that sends to or reads from the drone, the mocap
      client included:
        export ROS_DOMAIN_ID=10 FASTRTPS_DEFAULT_PROFILES_FILE=~/holybro_vio/ros2_ws/src/holybro_vio/config/fastdds_laptop.xml
-     and no ROS_STATIC_PEERS or ROS_LOCALHOST_ONLY in that shell.
+     and no ROS_STATIC_PEERS, ROS_LOCALHOST_ONLY or ROS_AUTOMATIC_DISCOVERY_RANGE in that shell; RMW_IMPLEMENTATION
+     unset (Fast DDS: another RMW ignores this file). Each new shell needs it again (README "The environment, for
+     the GT to cross the Wi-Fi").
      Why: the laptop is on the lab cable (its default route) and the pixhawk4 Wi-Fi; its multicast leaves by the cable,
      so neither computer discovers the other by default. Unicast announcements to the companion fix that: the companion
      learns the laptop's address from them and answers, so nothing changes on the companion.

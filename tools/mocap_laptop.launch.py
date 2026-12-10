@@ -9,8 +9,9 @@ repository's copy) its domain and the mocap topic its gt_pose / vio_pose subscri
   mocap topic that crosses the Wi-Fi. The client itself only publishes on the laptop, so a congested Wi-Fi can't hold
   it up and delay its stamps (2026-12-07: the GT ~94 ms late on average).
 - Both get the drone's domain and the laptop's Fast DDS profile; ROS_STATIC_PEERS, ROS_LOCALHOST_ONLY and
-  ROS_AUTOMATIC_DISCOVERY_RANGE are unset for them, whatever the shell has. To look at the topics from another shell:
-  the same export (the launch prints it).
+  ROS_AUTOMATIC_DISCOVERY_RANGE are unset for them, whatever the shell has (for them only, not the terminal). To look
+  at the topics from another terminal: the same unset + export there (the launch prints it; README "The environment,
+  for the GT to cross the Wi-Fi").
 """
 import os
 
@@ -64,8 +65,8 @@ def setup(context):
         UnsetEnvironmentVariable("ROS_LOCALHOST_ONLY"),
         UnsetEnvironmentVariable("ROS_AUTOMATIC_DISCOVERY_RANGE"),
         LogInfo(msg="[mocap_laptop] %s (the mocap's rate, laptop only) -> %s at most %s Hz, domain %s. From another "
-                    "shell: unset ROS_STATIC_PEERS ROS_LOCALHOST_ONLY; export ROS_DOMAIN_ID=%s "
-                    "FASTRTPS_DEFAULT_PROFILES_FILE=%s; ros2 daemon stop"
+                    "terminal: unset ROS_STATIC_PEERS ROS_LOCALHOST_ONLY ROS_AUTOMATIC_DISCOVERY_RANGE; "
+                    "export ROS_DOMAIN_ID=%s FASTRTPS_DEFAULT_PROFILES_FILE=%s; ros2 daemon stop"
                     % (raw_topic, mocap_topic, cfg["rate"], domain, domain, profile)),
         Node(package="vrpn_mocap", executable="client_node", namespace=cfg["raw_namespace"],
              name="vrpn_mocap_client_node", output="screen", emulate_tty=True,
