@@ -6,7 +6,8 @@
 > the offboard tests: **[JETSON_X650.md](JETSON_X650.md)**. Below is the PX4 Vision's README (main branch): its
 > hardware and install sections (UP Core, `pixhawk4` Wi-Fi, steps 1-3) don't apply to the X650; running, the bag, the
 > mocap GT, replays and OpenVINS's settings
-> do, with `vio:=letvins` for LET-VINS where a launch takes `vio:=`.
+> do, with `vio:=letvins` for LET-VINS where a launch takes `vio:=`. `docker/` builds a Humble image for building and
+> replaying on an x86 computer with an NVIDIA GPU (JETSON_X650.md section 6).
 
 Visual-inertial odometry on board the Holybro PX4 Vision Autonomy Development Kit. It runs
 [OpenVINS](https://github.com/rpng/open_vins) v2.7 (MSCKF filter, KLT front end, CPU only) live on the kit's companion

@@ -1,0 +1,3 @@
+# The build context is the whole repository (compose.yaml); the image needs only setup.yaml (its apt list)
+*
+!setup.yaml

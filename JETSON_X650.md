@@ -169,9 +169,10 @@ Everything else is as in README.md ("Run", "Replay"). LET-VINS's settings: `letv
 (VINS-Fusion's tracker, solver, IMU noise, td). Notes:
 
 - Poses: ~7.5 Hz from the 15 Hz camera (`multiple_thread 1`: the back end solves every second frame).
-- Start-up: LET-NET2 is loaded and run once before let_vins_node subscribes; the first CUDA run took 37 s on the
-  laptop's GPU (likely longer on the Orin). Wait for `subscribed:` in its log (vio_pose says "no pose yet" until
-  then) before taking off.
+- Start-up: LET-NET2 is loaded and run once before let_vins_node subscribes. On the laptop that first run took
+  37 s: ONNX Runtime 1.22 has no kernels for its Blackwell GPU, so CUDA compiled them first. The Jetson's build is
+  for the Orin's GPU (sm_87), so it shouldn't wait that long; still, wait for `subscribed:` in its log (vio_pose
+  says "no pose yet" until then) before taking off.
 - LET-VINS's `global` has another yaw than OpenVINS's (~90 deg apart on hover_1): compare the two only after a yaw
   alignment; the mocap GT is anchored on each run's first pose, so it is unaffected.
 - IMU noise: OpenVINS's values on the Vision (x10 for the propellers) as VINS-Fusion's discrete ones (x sqrt(200)).
@@ -209,6 +210,35 @@ cmd_vel crosses the Wi-Fi, and a lost stream brakes and holds (`cmd_vel.timeout_
 (0.3 s). Over ssh on the Jetson use `release: timing`. The laptop needs a Fast DDS profile with the Jetson's address
 (a copy of `config/fastdds_laptop.xml` with it in place of 192.168.4.2).
 
+## 6. Docker: the same setup on an x86 computer
+
+`docker/` builds a ROS 2 Humble image for an x86 computer with an NVIDIA GPU (and the NVIDIA Container Toolkit), to
+build the repository and replay runs off the Jetson. It holds only the dependencies: every apt package of
+setup.yaml (read from setup.yaml itself), the CUDA 12.8 runtime with cuDNN 9, and ONNX Runtime 1.22.0's x64 GPU
+release, which `~/onnxruntime` points to. The repository is mounted at `~/holybro_vio` as on the Jetson, so
+setup.yaml and holybro_vio.yaml work unchanged. It derives from the vio_humble image this branch was first tested
+in, without that image's SuperVINS-only parts, and with Ubuntu's Ceres 2.0 (the Jetson's) instead of 2.1.
+
+```bash
+cd ~/holybro_vio
+docker compose -f docker/compose.yaml build        # once
+docker compose -f docker/compose.yaml run --rm --user "$(id -u):$(id -g)" --name holybro_vio holybro_vio
+# inside, once: the submodules, the agent, the workspace (onnxruntime has nothing to do in the image)
+./setup_workspace.py --config setup.yaml sources check onnxruntime agent build
+source ros2_ws/install/setup.bash
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 vio:=letvins   # a run copied into data/
+```
+
+- `--rm`: the container goes when its shell exits. `--user`: the files it writes into the repository are yours.
+- The workspace's build and the runs stay in the repository (`ros2_ws/`, `data/`); the agent's build, the logs and
+  CUDA's kernel cache in the volume `holybro_vio_home` (`docker volume rm holybro_vio_home` to start over).
+- Docker's own network: a replay's topics stay in the container and don't reach the drone. rviz2 needs
+  `xhost +local:` on the host first.
+- `check` says `CUDA NOT found`, `cuDNN headers NOT found` and warns about the RealSense udev rules: expected here.
+  The image has CUDA's and cuDNN's runtime libraries, which ONNX Runtime needs; nvcc and the headers are only for
+  building ONNX Runtime (the onnxruntime step), which the image doesn't need.
+- x86 only. On the Jetson everything runs natively (sections 1-5).
+
 ## What has been checked
 
 In the laptop's Humble container (vio_humble image: x86, an RTX GPU, Ubuntu's OpenCV 4.5, Ceres 2.1, ONNX Runtime
@@ -232,7 +262,7 @@ In the laptop's Humble container (vio_humble image: x86, an RTX GPU, Ubuntu's Op
   turned ~-92 deg in yaw from OpenVINS's (VINS-Fusion's world yaw convention; both are arbitrary, and the mocap GT
   is anchored on each run's first pose). No GT for hover_1, so this says they agree, not which is right.
   LET-VINS: LET-NET2 2 ms per image on that GPU, front end ~14 ms per stereo frame, 15 Hz kept, no drops. LET-NET2's
-  first inference took 37 s (CUDA's warm-up); the player waits for it.
+  first inference took 37 s (CUDA compiling kernels for the laptop's Blackwell GPU); the player waits for it.
 - Found and fixed by these runs: `letvins_start.py` wasn't executable (with `--symlink-install` the installed script
   is the source file); px4_offboard_tests' package.xml had been left out.
 

@@ -42,6 +42,14 @@ tests (hover, cmd_vel velocity, body rates + thrust) talking to PX4. User docs:
 - **Testing**: the user allowed the `vio_humble` image for Humble tests (2026-12-10): `docker run --rm --user
   $(id -u):$(id -g)` on a scratchpad copy of the repo after `sources`, with a test setup.yaml (onnxruntime.root
   /opt/onnxruntime, the image's x86 GPU build). x86, not the Jetson.
+- **Docker** (2026-12-10, the user: a Dockerfile here so the image can be built elsewhere): `docker/Dockerfile` +
+  `docker/compose.yaml` (JETSON_X650.md section 6). Derived from vio_humble's (base, CUDA 12.8 runtime, cuDNN 9,
+  ORT 1.22.0 x64 GPU at /opt/onnxruntime) without its SuperVINS parts; the apt layer installs setup.yaml's `apt:` list
+  read from setup.yaml (context = the repo, `Dockerfile.dockerignore` sends only setup.yaml), so Ceres is Ubuntu's
+  2.0 as on the Jetson (vio_humble has 2.1 from source). HOME /home/holybro (1777, volume `holybro_vio_home`) with
+  `~/onnxruntime` -> /opt/onnxruntime, so setup.yaml works unchanged and the onnxruntime step skips; the repo is
+  mounted at `~/holybro_vio`; Docker's bridge network (replays stay off the drone's domain); `--rm --user`.
+  The image itself hasn't been built here (a new image needs the user's OK).
 
 ## Platform
 
@@ -90,6 +98,7 @@ tests (hover, cmd_vel velocity, body rates + thrust) talking to PX4. User docs:
   asked for these, 2026-12-07): RMSE, max error (as anchored, GT at VIO stamp + offset), GT - VIO time offset (speed
   correlation), the estimator's mean rate (/ov_msckf/poseimu or /let_vins_estimator/odometry). Nothing else.
 - `data/` (runs and bags on the companion) is not in git.
+- `docker/`: the Humble image for x86 + NVIDIA (branch jetson_x650, see "Branch jetson_x650").
 
 ## Conventions
 
@@ -171,4 +180,5 @@ for f in ros2_ws/src/holybro_vio/scripts/*.py ros2_ws/src/holybro_vio/launch/*.p
 git -C ros2_ws/src/open_vins apply --check ../holybro_vio/patches/openvins_drone_live.patch   # on a clean submodule
 git -C ros2_ws/src/LET-NET2 apply --check ../holybro_vio/patches/letvins_ros2.patch          # on a clean submodule;
 # letvins_jetson.patch applies on top of it (check on a copy with letvins_ros2.patch applied)
+docker build --check -f docker/Dockerfile . && docker compose -f docker/compose.yaml config --quiet
 ```
