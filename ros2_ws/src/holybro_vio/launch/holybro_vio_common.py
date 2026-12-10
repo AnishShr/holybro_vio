@@ -1,6 +1,6 @@
 """What holybro_vio's launch files share: the YAML (config:=, every key required), the DDS settings for every process
-they start, the run folder, and the OpenVINS, vio_pose, gt_pose (ground_truth:=mocap) and bag record actions
-(openvins.launch.py live, replay.launch.py from a bag). Not a launch file."""
+they start, the run folder, and the OpenVINS, vio_pose, gt_pose (ground_truth:=mocap), gnss_fix (gnss.launch.py) and
+bag record actions (openvins.launch.py live, replay.launch.py from a bag). Not a launch file."""
 import os
 import shutil
 import time
@@ -22,6 +22,9 @@ SCHEMA = {
     "replay": {"start_delay": NUMBER, "end_wait": NUMBER, "clock": NUMBER},
     "ground_truth": {"topic": str, "mocap_topic": str, "max_rate": NUMBER, "frame": str, "xyz": list, "rpy": list,
                      "max_age": NUMBER},
+    "gnss": {"topic": str, "frame_id": str, "port": str, "baud": int, "reconnect": NUMBER, "send_on_start": list,
+             "heading_offset": NUMBER, "heading_types": list, "max_age": NUMBER, "rtcm_udp_port": int,
+             "period": NUMBER},
 }
 GROUND_TRUTH = ("none", "mocap")  # the ground_truth:= launch arg
 STREAMS = {"stereo": ["infra1", "infra2"], "infra1": ["infra1"]}  # openvins.camera -> the infrared streams it uses
@@ -85,6 +88,19 @@ def load(context):
             raise RuntimeError("%s: ground_truth %s %s: an absolute topic name" % (path, k, gt[k]))
     if gt["max_age"] <= 0 or gt["max_rate"] <= 0:
         raise RuntimeError("%s: ground_truth max_age and max_rate must be > 0" % path)
+    gnss = cfg["gnss"]
+    if not gnss["topic"].startswith("/"):
+        raise RuntimeError("%s: gnss topic %s: an absolute topic name" % (path, gnss["topic"]))
+    if min(gnss["baud"], gnss["reconnect"], gnss["max_age"], gnss["period"]) <= 0:
+        raise RuntimeError("%s: gnss baud, reconnect, max_age and period must be > 0" % path)
+    if not 0 <= gnss["rtcm_udp_port"] <= 65535:
+        raise RuntimeError("%s: gnss rtcm_udp_port %d: 0 (none) .. 65535" % (path, gnss["rtcm_udp_port"]))
+    if not all(isinstance(c, str) and c.strip() for c in gnss["send_on_start"]):
+        raise RuntimeError("%s: gnss send_on_start is %r, not a list of commands ([] for none)"
+                           % (path, gnss["send_on_start"]))
+    if not gnss["heading_types"] or not all(isinstance(t, str) and t for t in gnss["heading_types"]):
+        raise RuntimeError("%s: gnss heading_types is %r, not a list of UNIHEADINGA types"
+                           % (path, gnss["heading_types"]))
     return path, cfg
 
 
@@ -179,6 +195,27 @@ def gt_pose(cfg, sim_time):
         + ["--rpy"] + [repr(float(v)) for v in gt["rpy"]]
         + ["--max-age", str(gt["max_age"]), "--period", str(cfg["pose"]["period"])],
         parameters=[{"use_sim_time": sim_time}],
+        output="screen", emulate_tty=True)
+
+
+def gnss_fix(cfg):
+    """gnss_fix.py: the UM982 on gnss.port as gps_msgs/GPSFix on gnss.topic (RTCM from gnss.rtcm_udp_port to the
+    receiver). Raises unless the port exists: a run asked to have the GNSS doesn't start without it"""
+    g = cfg["gnss"]
+    port = os.path.expanduser(g["port"])
+    if not os.path.exists(port):
+        by_id = "/dev/serial/by-id"
+        found = sorted(os.listdir(by_id)) if os.path.isdir(by_id) else []
+        raise RuntimeError("gnss.port %s not found (the receiver unplugged, or the YAML not set). %s has: %s"
+                           % (port, by_id, ", ".join(found) or "nothing"))
+    return Node(
+        package="holybro_vio", executable="gnss_fix.py", name="gnss_fix",
+        arguments=["--port", port, "--baud", str(g["baud"]), "--reconnect", str(g["reconnect"]),
+                   "--send"] + [c.strip() for c in g["send_on_start"]]
+        + ["--topic", g["topic"], "--frame-id", g["frame_id"],
+           "--heading-offset=%r" % float(g["heading_offset"]),  # "=": a negative value isn't taken for an option
+           "--heading-types"] + g["heading_types"]
+        + ["--max-age", str(g["max_age"]), "--rtcm-udp-port", str(g["rtcm_udp_port"]), "--period", str(g["period"])],
         output="screen", emulate_tty=True)
 
 

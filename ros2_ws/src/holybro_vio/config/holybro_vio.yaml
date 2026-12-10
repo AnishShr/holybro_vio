@@ -116,3 +116,38 @@ ground_truth:
   max_age: 0.5                            # [s] the mocap is "there" while its newest pose is at most this old:
                                           # vio_pose.py publishes the camera pose only then (no GT, no camera pose),
                                           # and gt_pose.py anchors on the VIO's first pose only then
+
+# gnss.launch.py (holybro_vio.launch.py gnss:=true): scripts/gnss_fix.py reads the UM982 (dual antenna) on the
+# companion's USB and publishes gps_msgs/GPSFix on topic, one per GGA epoch: ANT1's position (RTK when the receiver gets
+# corrections: status.status 19 RTK fixed, 20 RTK float), its uncertainty (GST) and, in track, the drone's heading from
+# the two antennas (deg from true north, clockwise; NOT the course over ground), NaN when that epoch's heading isn't
+# fixed. header.stamp = when the fix arrived on the companion, time = the fix's UTC time. openvins.launch.py gnss:=true
+# records topic in the run's bag (~8 KB/s at 20 Hz). README "RTK GNSS"
+gnss:
+  topic: /gps/fix
+  frame_id: gnss_ant1             # header.frame_id: the position is ANT1's (the UM982's primary antenna); not on /tf
+  port: /dev/serial/by-id/SET-ME  # the UM982's USB serial port: ls -l /dev/serial/by-id/ with it plugged in. NOT
+                                  # /dev/ttyUSB0: on the Vision that is the FT231 to the flight controller (PX4's
+                                  # uXRCE-DDS agent), and ttyUSB numbers follow the plugging order. The launch refuses
+                                  # to start while this doesn't exist
+  baud: 115200                    # the rate of the UM982 COM port behind its USB (115200 on the Jackal)
+  reconnect: 2.0                  # [s] between tries to open the port (unplugged, busy)
+  # Commands written to the receiver each time the port opens, once its output has come (its replies are printed).
+  # Not saved: the receiver forgets them at power-off unless SAVECONFIG follows. []: the receiver is used as configured.
+  # The node uses GGA (position, fix), UNIHEADINGA (heading), GST (uncertainty), RMC (date, speed), GSA (DOPs). The
+  # Jackal's UM982 sent GGA + UNIHEADINGA at 20 Hz and RMC at 1 Hz, but no GST (no uncertainty then). Format
+  # "<message> <the COM behind the USB> <period s>", e.g. ["GPGST COM1 0.05"]
+  send_on_start: []
+  heading_offset: 0.0             # [deg] added to the UM982's heading (ANT1 -> ANT2) to give the drone's: the clockwise
+                                  # angle from the ANT1 -> ANT2 direction to the drone's forward axis. 0: ANT2 straight
+                                  # ahead of ANT1; 180: ANT1 ahead of ANT2; 90: ANT2 left of ANT1; -90: ANT2 right of
+                                  # ANT1
+  heading_types: [NARROW_INT]     # UNIHEADINGA solution types published as a heading (others: track NaN). NARROW_INT:
+                                  # ambiguities fixed (the Jackal's: std ~0.5 deg on its 0.63 m baseline); the float
+                                  # types (NARROW_FLOAT, L1_FLOAT, ...) can be degrees off
+  max_age: 1.5                    # [s] GST / RMC / GSA this much older than the GGA aren't used (they may come at 1 Hz)
+  rtcm_udp_port: 13330            # RTCM corrections arriving on this UDP port are written to the receiver. QGC on the
+                                  # laptop sends its NTRIP stream there: RTK corrections page, "Forward corrections
+                                  # over UDP", address 192.168.4.2, this port. 0: none (the receiver gets them some
+                                  # other way, e.g. its own NTRIP client)
+  period: 1.0                     # [s] status line

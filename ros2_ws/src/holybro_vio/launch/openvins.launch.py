@@ -6,6 +6,8 @@ holybro_vio.launch.py starts both). On the companion:
   ros2 launch holybro_vio openvins.launch.py record:=none       # no bag, nothing kept
   ros2 launch holybro_vio openvins.launch.py run:=hover_1 config:=other.yaml
   ros2 launch holybro_vio openvins.launch.py ground_truth:=mocap  # + the mocap's camera pose, also in the bag
+  ros2 launch holybro_vio openvins.launch.py gnss:=true         # the bag also records the UM982's /gps/fix (the
+                                                                # receiver: gnss.launch.py)
 
 To run OpenVINS again on a recorded run (record:=all) instead of the camera: replay.launch.py.
 
@@ -26,7 +28,9 @@ What runs:
                                 (ground_truth.mocap_topic) as the camera's pose in global, placed on the VIO's first
                                 camera pose (ground_truth.topic), and one status line per second
   bag_record                    unless record:=none: ros2 bag of the poses (+ the input with record:=all; + the GT
-                                with ground_truth:=mocap, and with record:=all the mocap's own pose too, for replays)
+                                with ground_truth:=mocap, and with record:=all the mocap's own pose too, for replays;
+                                + gnss.topic with gnss:=true, which gnss.launch.py publishes: started separately, or
+                                by holybro_vio.launch.py gnss:=true)
 Topics: pose.topic (default /holybro_vio/camera_pose: the left infrared camera's pose in OpenVINS's world frame
 "global"), /tf (global -> camera_link), /ov_msckf/poseimu (OpenVINS's IMU pose, one per image), ...
 Files: run_dir = <data_dir>/<run> unless record:=none: the YAML used, openvins/ (OpenVINS's config), bag/. With
@@ -49,6 +53,8 @@ ARGS = [
                         "camera_info, IMU) | none: no bag, nothing kept"),
     ("ground_truth", "none", "none | mocap: the mocap's camera pose (ground_truth in the YAML), started at the VIO's "
                              "first pose, on ground_truth.topic and in the bag"),
+    ("gnss", "false", "true: the bag also records gnss.topic, the UM982's GPSFix (gnss.launch.py runs the receiver; "
+                      "holybro_vio.launch.py gnss:=true starts it)"),
 ]
 RECORD = ("poses", "all", "none")
 
@@ -57,13 +63,16 @@ def setup(context):
     path, cfg = common.load(context)
     record = common.choice(context, "record", RECORD)
     ground_truth = common.choice(context, "ground_truth", common.GROUND_TRUTH)
+    gnss = common.flag(context, "gnss")
     if ground_truth == "mocap":
         common.installed("gt_pose.py")  # before the run's folder is made
     keep = record != "none"
     run_dir, bag_dir = common.run_folder(context, cfg, path, keep, common.start_time())
     actions = common.dds(cfg, "openvins") + [LogInfo(msg="[openvins] run %s, record %s, camera %s (%s), ground truth "
-                                                         "%s" % (run_dir, record, common.camera_prefix(cfg),
-                                                                 cfg["openvins"]["camera"], ground_truth))]
+                                                         "%s, gnss %s" % (run_dir, record, common.camera_prefix(cfg),
+                                                                          cfg["openvins"]["camera"], ground_truth,
+                                                                          "recorded (%s)" % cfg["gnss"]["topic"]
+                                                                          if gnss and keep else "not recorded"))]
     actions.append(common.openvins(cfg, run_dir, "live"))
     actions.append(common.vio_pose(cfg, run_dir, False, ground_truth))
     if ground_truth == "mocap":
@@ -76,6 +85,8 @@ def setup(context):
         topics = [cfg["pose"]["topic"]] + common.POSE_TOPICS + common.gt_topics(cfg, ground_truth, record == "all")
         if record == "all":
             topics += common.input_topics(cfg)
+        if gnss:
+            topics.append(cfg["gnss"]["topic"])
         actions.append(common.bag_record(cfg, bag_dir, topics))
     return actions
 

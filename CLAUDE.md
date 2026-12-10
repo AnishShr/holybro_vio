@@ -3,8 +3,8 @@
 OpenVINS v2.7 live on board the Holybro PX4 Vision Autonomy Development Kit: its companion computer runs the front
 RealSense D435i's driver, OpenVINS (KLT + MSCKF, CPU only), the VIO camera pose with a status line, optionally the
 mocap's camera pose as ground truth (`ground_truth:=mocap`), and a bag of the poses (of the input too with
-`record:=all`). `replay.launch.py` runs OpenVINS again on such a recorded run instead of the camera. User-facing
-docs: `README.md`.
+`record:=all`), and with `gnss:=true` the dual-antenna UM982 RTK GNSS on its USB as `/gps/fix`. `replay.launch.py`
+runs OpenVINS again on such a recorded run instead of the camera. User-facing docs: `README.md`.
 
 ## Platform
 
@@ -82,6 +82,16 @@ docs: `README.md`.
   over the Wi-Fi, so `dds.localhost_only: false` and `fastdds_laptop.xml`, see Platform). The bag records the GT (at
   most `max_rate`, 60 Hz; the user wants light bags); the raw mocap only with `record:=all`, which replays need to
   re-anchor it.
+- RTK GNSS (2026-12-10, the user: a GPSFix on `/gps/fix` with the RTK coordinates and heading, in the bag;
+  written, not run): `gnss.launch.py` -> `scripts/gnss_fix.py` (pyserial, gps_msgs) reads the UM982 on the companion's
+  USB (`gnss.port`, a `/dev/serial/by-id` path; `/dev/ttyUSB0` is the FT231 to the flight controller, so the node
+  refuses a port another process holds and writes nothing before the receiver's own sentences came). One GPSFix per
+  GGA epoch; the dual-antenna heading goes in `track` (heading + `heading_offset`, NaN unless the epoch's UNIHEADINGA
+  type is in `heading_types`), paired with the GGA by epoch (header GPS ms of week - leap s); uncertainty from GST
+  (95 % in err_*, std² in the covariance); header.stamp = arrival on the companion, `time` = GNSS UTC. RTCM: UDP
+  `gnss.rtcm_udp_port` -> the receiver (QGC "Forward corrections over UDP" to 192.168.4.2). `holybro_vio.launch.py
+  gnss:=true` starts it, `openvins.launch.py gnss:=true` records the topic; default false (behaviour unchanged).
+  PX4 doesn't get this GNSS.
 - Changing behaviour means updating `README.md` in the same change.
 
 ## What the runs have shown (README "Results so far")

@@ -24,9 +24,10 @@ It is ported to ROS 2 and adjusted for a drone and a slow CPU.
 
 | launch | starts |
 |---|---|
-| `holybro_vio.launch.py` | the two below, from one YAML |
+| `holybro_vio.launch.py` | the two below (+ `gnss.launch.py` with `gnss:=true`), from one YAML |
 | `realsense.launch.py` | `realsense2_camera_node`: infra1 + infra2, fixed exposure 6000 us, projector off; IMU united at ~200 Hz |
 | `openvins.launch.py` | `openvins_start.py` → `run_subscribe_msckf`; `vio_pose.py`; `gt_pose.py` (`ground_truth:=mocap`); `ros2 bag record` |
+| `gnss.launch.py` | `gnss_fix.py`: the UM982 RTK GNSS on the companion's USB → `/gps/fix` (gps_msgs/GPSFix) |
 | `replay.launch.py` | the same, fed from a recorded run's bag instead of the camera (`replay_play.py` → `ros2 bag play`) |
 
 - `openvins_start.py` waits for the camera (camera_info, images, IMU, `/tf_static`). It writes
@@ -38,8 +39,10 @@ It is ported to ROS 2 and adjusted for a drone and a slow CPU.
 - `gt_pose.py` (only with `ground_truth:=mocap`) turns the mocap's pose of the drone into the **GT camera pose**
   (`/holybro_vio/gt_camera_pose`). It places it on the VIO's first camera pose, so both start at the same pose (see
   "Ground truth from mocap").
+- `gnss_fix.py` (`gnss.launch.py`, or `gnss:=true`) reads the dual-antenna UM982 on the companion's USB and publishes
+  its position (RTK with corrections) and heading on `/gps/fix` (see "RTK GNSS").
 - The bag records the VIO poses by default (`record:=poses`). `record:=all` adds the input (images, IMU) for replays
-  through estimators, and `record:=none` records nothing.
+  through estimators, and `record:=none` records nothing. `gnss:=true` adds `/gps/fix`.
 - `replay.launch.py` runs OpenVINS again on such a run, with the current settings and at any speed (see "Replay a run
   through OpenVINS").
 - No text files are written: what a run produces is in its bag, to replay and view in rviz (`config/view.rviz`) or a
@@ -49,7 +52,8 @@ It is ported to ROS 2 and adjusted for a drone and a slow CPU.
 
 - `ros2_ws/src/holybro_vio/`: this repository's ROS 2 package:
   - `launch/`
-  - `config/holybro_vio.yaml`: DDS, camera, which cameras OpenVINS uses, the camera pose, files, the bag, replays
+  - `config/holybro_vio.yaml`: DDS, camera, which cameras OpenVINS uses, the camera pose, files, the bag, replays,
+    the mocap GT, the GNSS
   - `config/openvins/`: OpenVINS's own tuning
   - `config/view.rviz`: rviz view of the VIO poses and the GT (a replayed bag, or live)
   - `scripts/`
@@ -192,6 +196,14 @@ Steps 4-6 and 8-9 run on the companion, over ssh, inside tmux. In every new shel
 ```bash
 source ~/holybro_vio/ros2_ws/install/setup.bash
 ```
+
+**If the UM982 RTK GNSS is plugged in** (the companion's USB 2.0 port; outdoors, as it needs the sky):
+1. Set it up once: its packages, `gnss: port` and `heading_offset` in `holybro_vio.yaml` ("RTK GNSS" below).
+2. Check it alone with `ros2 launch holybro_vio gnss.launch.py`: its status line should reach RTK_FIXED with the
+   corrections forwarded from QGC.
+3. Then add `gnss:=true` to the launches of steps 5, 6, 8 and 9, and the run's bag holds `/gps/fix` too.
+
+Without `gnss:=true` the receiver isn't read, plugged in or not.
 
 ### Step 4. Camera alone (bench)
 
@@ -361,6 +373,9 @@ leaves Offboard for its failsafe. That isn't dangerous with the RC as backup, bu
 Start with the drone on the ground, still, motors off. OpenVINS initialises once the IMU has been still for about
 2 s, then you can arm and take off.
 
+If the UM982 RTK GNSS is plugged into the companion's USB, add `gnss:=true` to the launch: the run's bag then holds
+its fixes on `/gps/fix`. It needs `gnss: port` set once first ("RTK GNSS" below).
+
 ```bash
 source ~/holybro_vio/ros2_ws/install/setup.bash
 ros2 launch holybro_vio holybro_vio.launch.py                 # camera + OpenVINS + camera pose; bag of the poses
@@ -368,16 +383,18 @@ ros2 launch holybro_vio holybro_vio.launch.py record:=all     # the bag also hol
 ros2 launch holybro_vio holybro_vio.launch.py record:=none    # no bag, nothing kept
 ros2 launch holybro_vio holybro_vio.launch.py run:=hover_1    # the run's folder name (default: the start time)
 ros2 launch holybro_vio holybro_vio.launch.py ground_truth:=mocap   # + the GT from mocap (below)
+ros2 launch holybro_vio holybro_vio.launch.py gnss:=true            # + the UM982 RTK GNSS on /gps/fix, in the bag
 ```
 
-Or in two terminals, so OpenVINS can be restarted without restarting the camera:
+Or in two terminals (three with the GNSS), so OpenVINS can be restarted without restarting the camera:
 
 ```bash
 ros2 launch holybro_vio realsense.launch.py
-ros2 launch holybro_vio openvins.launch.py [record:=all|none] [ground_truth:=mocap]
+ros2 launch holybro_vio gnss.launch.py                              # only for the GNSS
+ros2 launch holybro_vio openvins.launch.py [record:=all|none] [ground_truth:=mocap] [gnss:=true]
 ```
 
-All three take `config:=` (default `holybro_vio.yaml`): a file name in the package's `config/`, or a path. A run name
+All of them take `config:=` (default `holybro_vio.yaml`): a file name in the package's `config/`, or a path. A run name
 that already has a bag is refused: give another `run:=`.
 
 The status line:
@@ -654,6 +671,98 @@ ros2 topic hz /camera/infra1/camera_info      # 15 Hz when the camera runs
   node names, not any topic data.
 - `ros2 multicast send/receive` on the laptop tests the cable, not the Wi-Fi, so it fails even when the topics work.
 
+## RTK GNSS: the UM982 on the companion's USB (`gnss:=true`)
+
+The dual-antenna UM982 plugs into one of the UP Core carrier's USB 2.0 ports (5-pin, likely JST-GH: a GH → USB-A lead
+and an A → USB-C adapter; check the pinout first), not into the flight controller: PX4 keeps its own GPS.
+`scripts/gnss_fix.py` reads it and publishes `/gps/fix` (gps_msgs/GPSFix), one message per position epoch (GGA; 20 Hz
+on the Jackal's UM982). With `gnss:=true` the run's bag records it (~8 KB/s), as ground truth for the VIO outdoors.
+Settings: `gnss` in `holybro_vio.yaml`. Written 2026-12-10, not run yet.
+
+**Once, on the companion** (apt needs the internet shared: `companion_internet.sh up` on the laptop):
+
+```bash
+sudo apt install ros-humble-gps-msgs python3-serial    # setup_workspace.py check lists them if missing
+# then sources sync on the laptop and build on the companion (steps 1 and 3): gnss_fix.py is a new script
+ls -l /dev/serial/by-id/                               # UM982 plugged in: its name -> ../../ttyUSB1 (or ttyACM0)
+```
+
+- Put that `/dev/serial/by-id/...` path in `gnss: port` (the launch refuses to start until it exists). **Not
+  `/dev/ttyUSB0`:** on the Vision that is the FT231 to the flight controller (PX4's uXRCE-DDS agent), and the ttyUSB
+  numbers follow the plugging order. The node also refuses a port another process has open, and writes nothing to
+  its port (commands, RTCM) before the receiver's own sentences have come from it.
+- `baud`: the rate of the UM982 port behind its USB (115200 on the Jackal).
+- The device appears and vanishes again (`sudo dmesg | tail` shows `ch341` and `brltty`): Ubuntu 22.04's braille
+  daemon has taken it. `sudo apt remove brltty`, then plug it in again.
+- `Permission denied`: `sudo usermod -aG dialout $USER`, then log in again.
+
+**Run** (outdoors, clear sky):
+
+```bash
+ros2 launch holybro_vio gnss.launch.py                  # alone, to check the receiver: nothing recorded
+ros2 launch holybro_vio holybro_vio.launch.py gnss:=true   # camera + OpenVINS + GNSS; /gps/fix in the run's bag
+```
+
+The status line, once per second:
+
+```
+[gnss_fix] 20.0 Hz RTK_FIXED, 31 sats, std n/e/u 0.008/0.007/0.015 m, corr age 1.0 s, heading 157.32 deg (NARROW_INT,
+std 0.48 deg, baseline 0.631 m, 20/20), RTCM in 410 B/s, stamp - UTC 38 ms
+```
+
+| field | meaning |
+|---|---|
+| Hz | GPSFix messages per second |
+| RTK_FIXED | the fix type: SINGLE (no corrections), DGNSS, RTK_FLOAT, RTK_FIXED (cm level) |
+| std n/e/u | the receiver's standard deviations (GST); `no GST` if it doesn't send GST |
+| corr age | the age of the corrections the receiver uses; `no corrections`: no RTCM reaches it |
+| heading | the drone's heading (offset applied), its type and std, the antenna baseline (should be the measured spacing), and how many of the period's fixes had a heading |
+| RTCM in | bytes per second from QGC written to the receiver (`rtcm_udp_port`) |
+| stamp - UTC | arrival on the companion minus the fix's GNSS time: the receiver's output delay + transfer + the clock's offset |
+
+**What is in `/gps/fix`:**
+
+| field | value |
+|---|---|
+| `header.stamp` | when the fix arrived on the companion (its clock, chrony-synced): later than the fix's epoch by the status line's "stamp - UTC" |
+| `header.frame_id` | `gnss_ant1`: the position is ANT1's (the UM982's primary antenna). Not on `/tf` |
+| `status.status` | 19 RTK fixed, 20 RTK float, 18 DGNSS, 0 single, -1 no fix (GGA's quality) |
+| `latitude`, `longitude` | WGS84, degrees |
+| `altitude` | metres above mean sea level (GGA's) |
+| `track` | **the drone's heading from the two antennas**: the UM982's ANT1 → ANT2 heading + `heading_offset`, degrees from true north, clockwise. Not the course over ground. NaN unless that epoch's heading is fixed (`heading_types`, default `NARROW_INT`). ENU yaw = 90° − track |
+| `err_track` | 95 % of the heading: 1.96 x its std |
+| `position_covariance` | ENU diagonal from GST (std², m²), `DIAGONAL_KNOWN`; zeros and `UNKNOWN` without GST |
+| `err_horz`, `err_vert`, `err` | 95 % (the message's convention) from the same std; NaN without GST |
+| `speed` | speed over ground (RMC), m/s |
+| `time` | the fix's UTC time, Unix seconds (RMC's date + GGA's time) |
+| `hdop`, `pdop`, `vdop` | GGA's, GSA's; -1 when unknown |
+
+The rest (`climb`, `pitch`, `roll`, ...) is NaN. Each heading is paired with the position of the same epoch (the
+UNIHEADINGA log's GPS time of week minus its leap seconds = GGA's UTC time).
+
+- **`heading_offset`:** 0 if ANT2 is straight ahead of ANT1 on the drone, 180 if ANT1 is ahead, 90 if ANT2 is to the
+  left of ANT1, -90 if to the right (as `~/gnss_nmea/nmea_monitor.yaml`).
+- **No GST** (the Jackal's UM982 didn't send it): no uncertainty in the messages. To turn it on without
+  reconfiguring the receiver: `send_on_start: ["GPGST COM1 0.05"]` with the COM port behind the USB. The receiver's
+  reply (`response: OK`) is printed; it forgets the command at power-off unless `SAVECONFIG` follows.
+
+**RTK corrections.** Without RTCM from a base station the fix stays SINGLE (~1-2 m). The companion has no internet,
+so the laptop's QGC (internet over the lab cable) passes them on:
+- QGC's RTK corrections page: the NTRIP caster as before, and **Forward corrections over UDP**: address
+  `192.168.4.2`, port `13330` (`gnss: rtcm_udp_port`). The node writes every datagram to the receiver; its status
+  line then shows `RTCM in ... B/s`, then `corr age`, and the fix goes SINGLE → RTK_FLOAT → RTK_FIXED. Older QGC
+  builds without that option can't forward.
+- Or the receiver's own NTRIP client (its SIM), with nothing forwarded by QGC. Use one source, not both: two
+  streams from different bases would be interleaved.
+- `RTCM in` > 0 but no `corr age` ever: the receiver doesn't take RTCM on that port (Unicore ports normally accept
+  RTCM input in their default mode; check its port configuration in the UM982 manual).
+
+**Comparing the VIO with it** (not written yet): the VIO's poses are in OpenVINS's `global` (origin where it
+initialised, yaw arbitrary), `/gps/fix` is ANT1 in WGS84. It needs latitude/longitude/altitude → local ENU around the
+first RTK-fixed fix, the lever arm ANT1 → camera (measured on the drone), RTK_FIXED fixes only, and an SE3 alignment;
+both are stamped on the companion's clock. `replay.launch.py` neither plays nor records `/gps/fix`: the recorded
+run's bag has it.
+
 ## Replay and view a run (laptop)
 
 Copy the run back first (step 7). The bags are plain ROS 2 bags (Humble, sqlite3), which the laptop's ROS 2 (Jazzy)
@@ -886,6 +995,7 @@ Live, and replayed on the companion at `rate:=0.5` (plots in `data/hover_1_repla
 
 ## Not done yet
 
+- VIO vs RTK GNSS (`/gps/fix`): local ENU, the ANT1 → camera lever arm, RTK_FIXED only ("RTK GNSS").
 - Feeding PX4 (`/fmu/in/vehicle_visual_odometry` through the uXRCE-DDS agent).
 - A live view on the laptop over the Wi-Fi (replays are viewed with `config/view.rviz`).
 - Loop closure.

@@ -27,10 +27,12 @@ apt:
   - ros-humble-tf2-geometry-msgs
   - ros-humble-realsense2-camera     # the D435i driver (realsense.launch.py)
   - ros-humble-rosbag2               # the run's bag (record:=), replays (replay.launch.py, rosbag2_py)
+  - ros-humble-gps-msgs              # gps_msgs/GPSFix (gnss_fix.py, the UM982)
+  - python3-serial                   # pyserial: gnss_fix.py reads the UM982's USB serial port
   - tmux                             # the build takes an hour or more on the Atom: run it in tmux
 
 # Python modules the scripts and launch files import (check imports them with ROS sourced)
-python_modules: [numpy, yaml, cv2, rclpy, launch, launch_ros, ament_index_python, rosbag2_py]
+python_modules: [numpy, yaml, cv2, rclpy, launch, launch_ros, ament_index_python, rosbag2_py, serial, gps_msgs]
 
 # The RealSense udev rules: without them the IMU fails with "Permission denied" (seen on the companion 2026-11-09;
 # apt's ros-humble-librealsense2 doesn't install them). check warns if none of these exists
