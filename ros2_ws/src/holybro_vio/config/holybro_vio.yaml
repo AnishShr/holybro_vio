@@ -1,18 +1,21 @@
-# holybro_vio: OpenVINS live on the Holybro PX4 Vision's companion (UP Core: Atom x5-Z8350, 4 cores, 4 GB, no GPU;
-# ROS 2 Humble) with its front RealSense D435i. Read by launch/realsense.launch.py, openvins.launch.py and
-# holybro_vio.launch.py (config:=, a file name in this folder or a path). Every key is required; the launch files have
-# no settings of their own. OpenVINS's own settings are in config/openvins/ (openvins.template below).
-# Installed with --symlink-install: edits here need no rebuild.
+# holybro_vio, branch jetson_x650: OpenVINS or LET-VINS live on the Holybro X650's companion (Jetson Orin Nano on the
+# Pixhawk Jetson Baseboard: 6 Arm cores, an Ampere GPU; JetPack 6.2 = Ubuntu 22.04, ROS 2 Humble) with a RealSense
+# D435i. Read by launch/realsense.launch.py, openvins.launch.py, letvins.launch.py, holybro_vio.launch.py,
+# replay.launch.py and gnss.launch.py (config:=, a file name in this folder or a path). Every key is required; the
+# launch files have no settings of their own. The estimators' own settings are in config/openvins/ and config/letvins/
+# (openvins.template, letvins.template below). Installed with --symlink-install: edits here need no rebuild.
+# The values below are the PX4 Vision's (main branch), where they were flown, unless marked jetson_x650: nothing has
+# run on the X650 yet.
 
 # Set for every process these launch files start
 dds:
-  domain_id: 10            # the drone's domain (PX4's uXRCE-DDS agent and px4_controller use 10)
+  domain_id: 10            # the drone's domain: PX4's (UXRCE_DDS_DOM_ID 10 on the X650, README) and the offboard
+                           # tests' (px4_offboard_tests configs), as on the PX4 Vision
   localhost_only: false    # false: the laptop can see the topics and send the mocap (ground_truth:=mocap); subscribe
-                           # to poses only there (/ov_msckf/poseimu), never images. true: nothing of this goes over
-                           # the Wi-Fi (the pixhawk4 relay carries ~4-5 Mbit/s and QGC's telemetry)
+                           # to poses only there (pose.topic), never images. true: nothing of this leaves the Jetson
 
 # realsense.launch.py: realsense2_camera_node, with these parameters (as d435i_bringup's infra_imu.yaml and the
-# companion's realsense_wifi.yaml, which ran on this companion)
+# PX4 Vision companion's realsense_wifi.yaml, which ran there)
 camera:
   namespace: /             # with name camera: /camera/infra1/image_rect_raw, /camera/infra2/..., /camera/imu
   name: camera
@@ -20,7 +23,8 @@ camera:
     camera_name: camera    # frame ids: camera_link, camera_infra1_optical_frame, camera_imu_optical_frame, ...
 
     # Both infrared cameras, no colour, no depth. 640x360 (same field of view as 848x480, 57 % of the pixels) at
-    # 15 Hz: what the Atom can probably track in stereo; see the README (CPU) for the other choices
+    # 15 Hz: the PX4 Vision's (the Atom's limit). jetson_x650: kept until the Orin Nano is measured (README, CPU);
+    # 30 Hz is the next step (640x360x30), and the Kalibr td stays valid as long as the exposure does
     enable_color: false
     enable_depth: false
     enable_infra1: true
@@ -52,7 +56,8 @@ camera:
     publish_tf: true                   # the camera's static frames (/tf_static): OpenVINS's extrinsics come from them
     tf_publish_rate: 0.0
 
-# openvins.launch.py: openvins_start.py writes OpenVINS's config from the camera, then becomes run_subscribe_msckf
+# openvins.launch.py (holybro_vio.launch.py vio:=openvins, replay.launch.py vio:=openvins): openvins_start.py writes
+# OpenVINS's config from the camera, then becomes run_subscribe_msckf (CPU only)
 openvins:
   camera: stereo           # stereo (infra1 + infra2 + IMU) | infra1 (left infrared + IMU: less CPU, monocular)
   template: openvins       # OpenVINS's settings: this folder of config/ (or a path)
@@ -62,34 +67,51 @@ openvins:
   publish_tf: false        # OpenVINS's own tf (global -> imu at the IMU rate, imu -> cam0, cam1); nothing on board
                            # uses it, and it costs CPU
 
-# vio_pose.py: the VIO camera pose (the left infrared camera's optical frame, OpenVINS's cam0) from OpenVINS's IMU
-# pose, with the extrinsics OpenVINS was given; one line per period on the launch's screen (rate, delay, position,
-# uncertainty)
+# letvins.launch.py (holybro_vio.launch.py vio:=letvins, replay.launch.py vio:=letvins): letvins_start.py writes
+# LET-VINS's config from the camera, then becomes let_vins_node (LET-NET2 + VINS-Fusion, the ROS 2 port, with the
+# patches in patches/). jetson_x650, new: LET-VINS has run on the laptop (vio_humble: bags, the Gazebo sim), never on
+# a Jetson or a drone
+letvins:
+  camera: stereo           # stereo (infra1 + infra2 + IMU) | infra1 (left infrared + IMU; mono initialises from motion)
+  template: letvins        # VINS-Fusion's settings: this folder of config/ (or a path), vins_settings.yaml
+  front_end: let           # let: KLT on LET-NET2's feature maps (LET-VINS) | klt: VINS-Fusion's KLT on the images (no
+                           # network: a plain VINS-Fusion with the same back end, for comparison)
+  let_device: cuda         # cuda: LET-NET2 on the Jetson's GPU (ONNX Runtime's CUDA provider) | cpu
+  let_threads: 0           # ONNX Runtime's CPU threads (let_device cpu); 0: its default
+  max_image_queue: 2       # (patches/letvins_jetson.patch) images waiting for the front end at most, per camera; when
+                           # it is slower than the camera the oldest are dropped (logged every 5 s), so the estimate
+                           # stays current. 0: no limit (upstream: the delay then grows)
+  publish_tf: false        # VINS-Fusion's own tf (world -> body -> camera); vio_pose publishes the drone's (global ->
+                           # camera_link), one tree
+
+# vio_pose.py: the VIO camera pose (the left infrared camera's optical frame, the estimator's cam0) from the
+# estimator's IMU pose, with the extrinsics it was given; one line per period on the launch's screen (rate, delay,
+# position, uncertainty)
 pose:
-  topic: /holybro_vio/camera_pose  # nav_msgs/Odometry in OpenVINS's world frame "global" (pose + covariance; no twist),
+  topic: /holybro_vio/camera_pose  # nav_msgs/Odometry in the VIO's world frame "global" (pose + covariance; no twist),
                                    # child frame the camera's (camera_infra1_optical_frame). Also on /tf: global ->
                                    # camera_link, so the driver's static tree hangs under global (one tree)
   period: 1.0              # [s] status line
 
-# Where runs go. With record:=none only OpenVINS's config is written, to <tmp_dir>/<run>
+# Where runs go. With record:=none only the estimator's config is written, to <tmp_dir>/<run>
 files:
   data_dir: ~/holybro_vio/data   # record:=poses (the default) / all: <data_dir>/<run> (the repository's data/, not in git)
   tmp_dir: /tmp/holybro_vio
 
-# The run's bag, <data_dir>/<run>/bag. record:=poses (the default): pose.topic, /tf, /tf_static, /ov_msckf/poseimu
-# (~20 KB/s). record:=all also the input (images, camera_info, IMU), to replay estimators on the laptop: costs CPU
-# and ~7 MB/s of eMMC at 640x360x15 stereo
+# The run's bag, <data_dir>/<run>/bag. record:=poses (the default): pose.topic, /tf, /tf_static, the estimator's IMU
+# pose (/ov_msckf/poseimu or /let_vins_estimator/odometry) (~20 KB/s). record:=all also the input (images,
+# camera_info, IMU), to replay estimators: ~7 MB/s at 640x360x15 stereo (the Jetson's NVMe or SD card)
 record:
   storage: sqlite3         # sqlite3 (Humble's default) | mcap (needs ros-humble-rosbag2-storage-mcap)
   max_cache_size: 262144   # [bytes] held in memory before writing (Humble's default, 100 MB, would keep a poses-only
                            # bag in memory for the whole run, lost if the power goes before Ctrl-C). 256 KB: ~10 s of
                            # poses, ~40 ms of record:=all
 
-# replay.launch.py: OpenVINS again on a recorded run (record:=all) instead of the camera
+# replay.launch.py: OpenVINS or LET-VINS (vio:=) again on a recorded run (record:=all) instead of the camera
 replay:
-  start_delay: 1.0         # [s] once OpenVINS subscribes, before the bag's first message (the player's publishers
+  start_delay: 1.0         # [s] once the estimator subscribes, before the bag's first message (the player's publishers
                            # must be discovered first, or its first messages are lost)
-  end_wait: 3.0            # [s] after the bag has played, before the launch ends (OpenVINS finishes what it holds)
+  end_wait: 3.0            # [s] after the bag has played, before the launch ends (the estimator finishes what it holds)
   clock: 100               # [Hz] /clock from the bag player: the bag's time, for vio_pose's delay and status period
 
 # ground_truth:=mocap (openvins.launch.py, holybro_vio.launch.py, replay.launch.py): scripts/gt_pose.py turns the
@@ -127,9 +149,9 @@ gnss:
   topic: /gps/fix
   frame_id: gnss_ant1             # header.frame_id: the position is ANT1's (the UM982's primary antenna); not on /tf
   port: /dev/serial/by-id/SET-ME  # the UM982's USB serial port: ls -l /dev/serial/by-id/ with it plugged in. NOT
-                                  # /dev/ttyUSB0: on the Vision that is the FT231 to the flight controller (PX4's
-                                  # uXRCE-DDS agent), and ttyUSB numbers follow the plugging order. The launch refuses
-                                  # to start while this doesn't exist
+                                  # /dev/ttyUSB0: on the Vision that was the FT231 to the flight controller (the X650
+                                  # talks to PX4 over the baseboard's Ethernet), and ttyUSB numbers follow the plugging
+                                  # order. The launch refuses to start while this doesn't exist
   baud: 115200                    # the rate of the UM982 COM port behind its USB (115200 on the Jackal)
   reconnect: 2.0                  # [s] between tries to open the port (unplugged, busy)
   # Commands written to the receiver each time the port opens, once its output has come (its replies are printed).
@@ -148,6 +170,7 @@ gnss:
   max_age: 1.5                    # [s] GST / RMC / GSA this much older than the GGA aren't used (they may come at 1 Hz)
   rtcm_udp_port: 13330            # RTCM corrections arriving on this UDP port are written to the receiver. QGC on the
                                   # laptop sends its NTRIP stream there: RTK corrections page, "Forward corrections
-                                  # over UDP", address 192.168.4.2, this port. 0: none (the receiver gets them some
+                                  # over UDP", address = the Jetson's (the PX4 Vision's was 192.168.4.2), this port.
+                                  # 0: none (the receiver gets them some
                                   # other way, e.g. its own NTRIP client)
   period: 1.0                     # [s] status line

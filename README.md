@@ -1,5 +1,13 @@
 # holybro_vio
 
+> **Branch `jetson_x650`**: the same VIO, plus LET-VINS (LET-NET2 + VINS-Fusion on the GPU) and PX4 offboard tests
+> (hover, cmd_vel velocity teleop, body rates + thrust; flown outdoors on PX4's own GPS), for the **Holybro X650 with
+> a Jetson Orin Nano** (Pixhawk Jetson Baseboard). Its setup, PX4 parameters and GPS, the hover thrust, LET-VINS and
+> the offboard tests: **[JETSON_X650.md](JETSON_X650.md)**. Below is the PX4 Vision's README (main branch): its
+> hardware and install sections (UP Core, `pixhawk4` Wi-Fi, steps 1-3) don't apply to the X650; running, the bag, the
+> mocap GT, replays and OpenVINS's settings
+> do, with `vio:=letvins` for LET-VINS where a launch takes `vio:=`.
+
 Visual-inertial odometry on board the Holybro PX4 Vision Autonomy Development Kit. It runs
 [OpenVINS](https://github.com/rpng/open_vins) v2.7 (MSCKF filter, KLT front end, CPU only) live on the kit's companion
 computer with its front RealSense D435i. The camera's two infrared images and its IMU are used. Everything runs on
@@ -24,18 +32,22 @@ It is ported to ROS 2 and adjusted for a drone and a slow CPU.
 
 | launch | starts |
 |---|---|
-| `holybro_vio.launch.py` | the two below (+ `gnss.launch.py` with `gnss:=true`), from one YAML |
+| `holybro_vio.launch.py` | the camera and the VIO (`vio:=openvins` or `letvins`) (+ `gnss.launch.py` with `gnss:=true`), from one YAML |
 | `realsense.launch.py` | `realsense2_camera_node`: infra1 + infra2, fixed exposure 6000 us, projector off; IMU united at ~200 Hz |
 | `openvins.launch.py` | `openvins_start.py` → `run_subscribe_msckf`; `vio_pose.py`; `gt_pose.py` (`ground_truth:=mocap`); `ros2 bag record` |
+| `letvins.launch.py` | (jetson_x650) the same with `letvins_start.py` → `let_vins_node` (LET-VINS) |
 | `gnss.launch.py` | `gnss_fix.py`: the UM982 RTK GNSS on the companion's USB → `/gps/fix` (gps_msgs/GPSFix) |
-| `replay.launch.py` | the same, fed from a recorded run's bag instead of the camera (`replay_play.py` → `ros2 bag play`) |
+| `replay.launch.py` | the same, fed from a recorded run's bag instead of the camera (`replay_play.py` → `ros2 bag play`); `vio:=` |
+| px4_offboard_tests | (jetson_x650) `agent.launch.py` (PX4's uXRCE-DDS agent) and the offboard tests: JETSON_X650.md |
 
 - `openvins_start.py` waits for the camera (camera_info, images, IMU, `/tf_static`). It writes
   `<run_dir>/openvins/` from `config/openvins/` and the camera's calibration, then becomes OpenVINS's node
   (`/ov_msckf/...`).
-- `vio_pose.py` turns OpenVINS's IMU pose into the **VIO camera pose** (`/holybro_vio/camera_pose`). It hangs the
-  camera driver's static TF tree under OpenVINS's world frame `global` (`/tf` `global` → `camera_link`: one tree),
-  and prints one status line per second.
+- (jetson_x650) `letvins_start.py` does the same for LET-VINS: `<run_dir>/letvins/` from `config/letvins/`, then
+  `let_vins_node` (`/let_vins_estimator/...`).
+- `vio_pose.py` turns OpenVINS's (or LET-VINS's) IMU pose into the **VIO camera pose** (`/holybro_vio/camera_pose`).
+  It hangs the camera driver's static TF tree under OpenVINS's world frame `global` (`/tf` `global` → `camera_link`:
+  one tree), and prints one status line per second.
 - `gt_pose.py` (only with `ground_truth:=mocap`) turns the mocap's pose of the drone into the **GT camera pose**
   (`/holybro_vio/gt_camera_pose`). It places it on the VIO's first camera pose, so both start at the same pose (see
   "Ground truth from mocap").
@@ -60,6 +72,9 @@ It is ported to ROS 2 and adjusted for a drone and a slow CPU.
   - `patches/`
 - `ros2_ws/src/open_vins`: git submodule, rpng/open_vins v2.7 (93adc24), with `patches/openvins_drone_live.patch`
   applied by `setup_workspace.py sources`.
+- (jetson_x650) `ros2_ws/src/LET-NET2` (+ `patches/letvins_*.patch`, `models/letnet2_desc.onnx`,
+  `config/letvins/`), `ros2_ws/src/px4_msgs` (release/1.17), `ros2_ws/src/px4_offboard_tests`,
+  `third_party/Micro-XRCE-DDS-Agent`: JETSON_X650.md "What's new on this branch".
 - `setup.yaml` + `setup_workspace.py`: the setup steps `sources | sync` on the laptop and `check | build` on the
   companion, with `--dry-run`.
 - `data/` (runs, bags, on the companion) is not in git.
@@ -385,6 +400,9 @@ ros2 launch holybro_vio holybro_vio.launch.py run:=hover_1    # the run's folder
 ros2 launch holybro_vio holybro_vio.launch.py ground_truth:=mocap   # + the GT from mocap (below)
 ros2 launch holybro_vio holybro_vio.launch.py gnss:=true            # + the UM982 RTK GNSS on /gps/fix, in the bag
 ```
+
+On `jetson_x650`, `vio:=letvins` runs LET-VINS instead of OpenVINS (`letvins.launch.py` in the two-terminal form);
+the arguments, the status line and the bag are the same.
 
 Or in two terminals (three with the GNSS), so OpenVINS can be restarted without restarting the camera:
 
@@ -857,6 +875,7 @@ ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 rate:=0
 ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 run:=hover_1_noise10  # its own name
 ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 record:=none     # keep nothing
 ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/mocap_hover_1 ground_truth:=mocap
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 vio:=letvins  # (jetson_x650) LET-VINS
 ```
 
 `ground_truth:=mocap` replays the run's mocap pose too, and `gt_pose` places it on the replay's first VIO pose, as in

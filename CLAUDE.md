@@ -6,6 +6,43 @@ mocap's camera pose as ground truth (`ground_truth:=mocap`), and a bag of the po
 `record:=all`), and with `gnss:=true` the dual-antenna UM982 RTK GNSS on its USB as `/gps/fix`. `replay.launch.py`
 runs OpenVINS again on such a recorded run instead of the camera. User-facing docs: `README.md`.
 
+## Branch `jetson_x650` (2026-12-10; written, not run on the X650 or a Jetson)
+
+The user asked for this branch: the same VIO (OpenVINS and LET-VINS) on the **Holybro X650 kit with a Jetson Orin
+Nano** (assumed: Pixhawk Jetson Baseboard = Pixhawk 6X + Orin Nano, JetPack 6.2 = Ubuntu 22.04 + Humble native,
+D435i; PX4's baseboard page says its Orin Nano is the 4 GB one, so build jobs may need lowering), plus the offboard
+tests (hover, cmd_vel velocity, body rates + thrust) talking to PX4. User docs:
+`JETSON_X650.md` (README.md has a branch note on top; the rest of it is the PX4 Vision's). What differs from main:
+
+- **LET-VINS**: submodule `ros2_ws/src/LET-NET2` (4713802) + `patches/letvins_ros2.patch` (vio_humble's port,
+  verbatim) + `patches/letvins_jetson.patch` (camera_models as an ament package, `ONNXRUNTIME_ROOTDIR` + RPATH,
+  `output_path ""` = no vio.csv, `publish_tf`/`publish_path`/`max_image_queue` params); the model
+  `models/letnet2_desc.onnx` is copied in by `sources` (setup.yaml `files:`). `scripts/letvins_start.py` writes
+  `<run>/letvins/` (vins.yaml, cam0/1.yaml) from the camera like openvins_start.py (imports it), then execs
+  let_vins_node. Template `config/letvins/vins_settings.yaml`: OpenCV YAML, no colon in trailing comments; IMU
+  noise = OpenVINS's x10 values x sqrt(200). `vio_pose.py --estimator openvins|letvins --extrinsics`; LET-VINS's
+  Odometry ("world") is republished in `global`. `vio:=` in holybro_vio.launch.py and replay.launch.py;
+  `holybro_vio_common.live_run()` is shared by openvins/letvins.launch.py.
+- **ONNX Runtime** for the Jetson's GPU is built from source (`setup_workspace.py onnxruntime`, v1.22.0, sm_87):
+  there's no aarch64 CUDA C++ release.
+- **PX4**: v1.17 + `ros2_ws/src/px4_msgs` (release/1.17; topics with `_v1`). The uXRCE-DDS agent
+  (`third_party/Micro-XRCE-DDS-Agent` v2.4.3) is built **outside** colcon (`setup_workspace.py agent`, superbuild
+  with its own Fast-DDS 2.14 / Fast-CDR 2.2): in the workspace its colcon.pkg uses the system Fast-CDR, and
+  Humble's is 1.0 (v2.4.3 needs 2). `px4_offboard_tests/launch/agent.launch.py` runs it (config/agent.yaml: udp4
+  8888 over the baseboard's Ethernet, Jetson 10.41.10.1, PX4 10.41.10.2; or serial /dev/ttyTHS1).
+- **px4_offboard_tests**: a subset of `~/px4_ros_uxrce_dds_ws/src/px4_offboard_tests` (hover_test, hover_and_move,
+  teleop, twist_keys, rate_supervisor/control/hover_test/teleop/manual/keys, vel_to_rates), configs renamed
+  without `_sitl`, v1.17 topics, open-field heights; `hover_thrust: SET-ME` in the rate configs makes the rate
+  tools refuse until the X650's is measured (JETSON_X650.md "Hover thrust"). Its long design notes stay in the
+  source package's CLAUDE.md. Needs `ROS_DOMAIN_ID=10` in the shell (PX4's `UXRCE_DDS_DOM_ID` 10).
+  PX4's local position is its own GPS, outdoors (the user, 2026-12-10): v1.17's defaults (`EKF2_GPS_CTRL` 7,
+  `EKF2_HGT_REF` 1 = GPS), nothing set; the EKF origin is the first fix after power-on, and vel_to_rates measures
+  its height band and fence from it (power on at the take-off spot); the other tools use the take-off point.
+  The VIO isn't fed to PX4.
+- **Testing**: the user allowed the `vio_humble` image for Humble tests (2026-12-10): `docker run --rm --user
+  $(id -u):$(id -g)` on a scratchpad copy of the repo after `sources`, with a test setup.yaml (onnxruntime.root
+  /opt/onnxruntime, the image's x86 GPU build). x86, not the Jetson.
+
 ## Platform
 
 - Companion: UP Core (Atom x5-Z8350, 4 cores, 4 GB, no GPU), Ubuntu 22.04, ROS 2 Humble, native (no containers).
@@ -49,8 +86,9 @@ runs OpenVINS again on such a recorded run instead of the camera. User-facing do
 - `setup.yaml` + `setup_workspace.py`: `sources | sync` (laptop), `check | build` (companion), `--dry-run`.
 - `tools/`: laptop-side, not part of the package (Jazzy): `mocap_laptop.launch.py` + `mocap_laptop.yaml` (the mocap
   client, see Platform); `plot_vio_gt.py <run> <out.png>`, the top view of the VIO and GT camera paths, legend GT /
-  OpenVINS, and above it (the user asked for these, 2026-12-07): RMSE, max error (as anchored, GT at VIO stamp +
-  offset), GT - VIO time offset (speed correlation), OpenVINS's mean rate (/ov_msckf/poseimu). Nothing else.
+  OpenVINS (or LET-VINS: the estimator is told by its IMU pose topic in the bag, jetson_x650), and above it (the user
+  asked for these, 2026-12-07): RMSE, max error (as anchored, GT at VIO stamp + offset), GT - VIO time offset (speed
+  correlation), the estimator's mean rate (/ov_msckf/poseimu or /let_vins_estimator/odometry). Nothing else.
 - `data/` (runs and bags on the companion) is not in git.
 
 ## Conventions
@@ -119,13 +157,18 @@ runs OpenVINS again on such a recorded run instead of the camera. User-facing do
 
 - Don't launch nodes, bags or builds yourself, and don't ssh into the companion: give the commands; the user runs them
   and reports back. Read-only checks (reading code, `python3 -m py_compile`, `--dry-run`, `git apply --check`) are fine.
-- No synthetic data or throwaway container runs: analyse the real bags and run folders the user provides.
+- No synthetic data or throwaway container runs: analyse the real bags and run folders the user provides. Exception
+  (2026-12-10): Humble builds/tests in the `vio_humble` image, as in "Branch jetson_x650" above.
 - Commit or push only when asked.
 
 ## Checks without ROS
 
 ```bash
-for f in ros2_ws/src/holybro_vio/scripts/*.py ros2_ws/src/holybro_vio/launch/*.py tools/*.py setup_workspace.py; do python3 -m py_compile $f; done
-./setup_workspace.py --config setup.yaml --dry-run sources sync build
+for f in ros2_ws/src/holybro_vio/scripts/*.py ros2_ws/src/holybro_vio/launch/*.py tools/*.py setup_workspace.py \
+         ros2_ws/src/px4_offboard_tests/px4_offboard_tests/*.py ros2_ws/src/px4_offboard_tests/launch/*.py; do
+  python3 -m py_compile $f; done
+./setup_workspace.py --config setup.yaml --dry-run sources sync check onnxruntime agent build
 git -C ros2_ws/src/open_vins apply --check ../holybro_vio/patches/openvins_drone_live.patch   # on a clean submodule
+git -C ros2_ws/src/LET-NET2 apply --check ../holybro_vio/patches/letvins_ros2.patch          # on a clean submodule;
+# letvins_jetson.patch applies on top of it (check on a copy with letvins_ros2.patch applied)
 ```

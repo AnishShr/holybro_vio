@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Play a recorded run's camera topics for a replay, once OpenVINS listens: waits until each --wait-for topic has a
-subscriber (OpenVINS's IMU and image subscriptions), then becomes `ros2 bag play` (os.execv), so the bag plays from its
-first message and the launch sees the player's end. Stops instead if something else already publishes the topics (the
-camera driver: a replay must run without it). Started by launch/replay.launch.py.
+"""Play a recorded run's camera topics for a replay, once the VIO listens: waits until each --wait-for topic has a
+subscriber (the estimator's IMU and image subscriptions), then becomes `ros2 bag play` (os.execv), so the bag plays from
+its first message and the launch sees the player's end. Stops instead if something else already publishes the topics
+(the camera driver: a replay must run without it). Started by launch/replay.launch.py.
 
   replay_play.py --bag DIR --topics T [T ...] --wait-for T [T ...] --rate R --clock HZ --delay S [--dry-run]
                  [--ros-args ...]
@@ -54,13 +54,13 @@ def wait_for_subscribers(topics, wait_for):
                 break
             if time.monotonic() - t_log >= 5.0:
                 t_log = time.monotonic()
-                log("%.0f s, waiting for OpenVINS to subscribe to %s", t_log - t0, ", ".join(left) or "...")
+                log("%.0f s, waiting for the VIO to subscribe to %s", t_log - t0, ", ".join(left) or "...")
     except (KeyboardInterrupt, ExternalShutdownException):
         fail("stopped before the bag played")
     finally:
         node.destroy_node()
         rclpy.try_shutdown()
-    log("OpenVINS listens after %.1f s", time.monotonic() - t0)
+    log("the VIO listens after %.1f s", time.monotonic() - t0)
 
 
 def main():

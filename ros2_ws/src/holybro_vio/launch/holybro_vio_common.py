@@ -1,6 +1,7 @@
 """What holybro_vio's launch files share: the YAML (config:=, every key required), the DDS settings for every process
-they start, the run folder, and the OpenVINS, vio_pose, gt_pose (ground_truth:=mocap), gnss_fix (gnss.launch.py) and
-bag record actions (openvins.launch.py live, replay.launch.py from a bag). Not a launch file."""
+they start, the run folder, and the estimator (OpenVINS or LET-VINS), vio_pose, gt_pose (ground_truth:=mocap),
+gnss_fix (gnss.launch.py) and bag record actions (openvins.launch.py / letvins.launch.py live through live_run,
+replay.launch.py from a bag). Not a launch file."""
 import os
 import shutil
 import time
@@ -16,6 +17,8 @@ SCHEMA = {
     "dds": {"domain_id": int, "localhost_only": bool},
     "camera": {"namespace": str, "name": str, "parameters": dict},
     "openvins": {"camera": str, "template": str, "max_camera_queue": int, "publish_tf": bool},
+    "letvins": {"camera": str, "template": str, "front_end": str, "let_device": str, "let_threads": int,
+                "max_image_queue": int, "publish_tf": bool},
     "pose": {"topic": str, "period": NUMBER},
     "files": {"data_dir": str, "tmp_dir": str},
     "record": {"storage": str, "max_cache_size": int},
@@ -27,15 +30,27 @@ SCHEMA = {
              "period": NUMBER},
 }
 GROUND_TRUTH = ("none", "mocap")  # the ground_truth:= launch arg
-STREAMS = {"stereo": ["infra1", "infra2"], "infra1": ["infra1"]}  # openvins.camera -> the infrared streams it uses
-POSE_TOPICS = ["/tf", "/tf_static", "/ov_msckf/poseimu"]  # recorded with pose.topic (record:=poses)
+VIO = ("openvins", "letvins")  # the vio:= launch arg (holybro_vio.launch.py, replay.launch.py): the YAML section too
+LABEL = {"openvins": "OpenVINS", "letvins": "LET-VINS"}
+STREAMS = {"stereo": ["infra1", "infra2"], "infra1": ["infra1"]}  # <vio>.camera -> the infrared streams it uses
+# The estimator's IMU pose (vio_pose's input): OpenVINS's PoseWithCovarianceStamped, LET-VINS's Odometry (node
+# let_vins_estimator, the name let_vins_node gives itself)
+IMU_POSE = {"openvins": "/ov_msckf/poseimu", "letvins": "/let_vins_estimator/odometry"}
+# The estimator's config folder in the run (<run_dir>/<vio>/) and the file in it that holds cam0's extrinsics
+EXTRINSICS = {"openvins": "kalibr_imucam_chain.yaml", "letvins": "vins.yaml"}
+
+
+def pose_topics(vio):
+    """Recorded with pose.topic (record:=poses): /tf, /tf_static and the estimator's IMU pose"""
+    return ["/tf", "/tf_static", IMU_POSE[vio]]
 
 
 def installed(script):
     """Raises unless the package's script is installed: a new script is installed only by a build"""
     exe = os.path.join(get_package_prefix("holybro_vio"), "lib", "holybro_vio", script)
     if not os.access(exe, os.X_OK):
-        raise RuntimeError("%s isn't installed: build on the companion again (README step 3)" % exe)
+        raise RuntimeError("%s isn't installed or isn't executable: build on the companion again (README step 3); "
+                           "if it is there, chmod +x the script in scripts/" % exe)
 
 
 def config_dir():
@@ -70,8 +85,15 @@ def load(context):
     check(path, cfg, {k: dict for k in SCHEMA})
     for section, keys in SCHEMA.items():
         check("%s: %s" % (path, section), cfg[section], keys)
-    if cfg["openvins"]["camera"] not in ("stereo", "infra1"):
-        raise RuntimeError("%s: openvins camera %s: stereo or infra1" % (path, cfg["openvins"]["camera"]))
+    for vio in VIO:
+        if cfg[vio]["camera"] not in STREAMS:
+            raise RuntimeError("%s: %s camera %s: stereo or infra1" % (path, vio, cfg[vio]["camera"]))
+    lv = cfg["letvins"]
+    if lv["front_end"] not in ("let", "klt") or lv["let_device"] not in ("cuda", "cpu"):
+        raise RuntimeError("%s: letvins front_end %s, let_device %s: front_end let or klt, let_device cuda or cpu"
+                           % (path, lv["front_end"], lv["let_device"]))
+    if lv["let_threads"] < 0 or lv["max_image_queue"] < 0 or cfg["openvins"]["max_camera_queue"] < 0:
+        raise RuntimeError("%s: letvins let_threads, max_image_queue and openvins max_camera_queue: 0 or more" % path)
     if cfg["pose"]["period"] <= 0:
         raise RuntimeError("%s: pose period must be > 0" % path)
     if not cfg["pose"]["topic"].startswith("/"):
@@ -166,15 +188,35 @@ def openvins(cfg, run_dir, source):
         output="screen", emulate_tty=True, on_exit=Shutdown(reason="OpenVINS has ended"))
 
 
-def vio_pose(cfg, run_dir, sim_time, ground_truth):
-    """vio_pose.py: the camera pose, /tf global -> camera_link, the status line. sim_time: its clock (for the delay)
-    is /clock (a replay's bag player) instead of this computer's. ground_truth mocap: it publishes the camera pose only
-    while the mocap is there (a pose at most ground_truth.max_age old)"""
+def letvins(cfg, run_dir, source):
+    """letvins_start.py, which writes <run_dir>/letvins/ from the template and the camera (source: live, or a bag
+    folder holding the camera's topics), then becomes let_vins_node (node let_vins_estimator); its end ends the
+    launch. The images reliable and the IMU best effort, as the driver publishes them (and a bag player replays them)"""
+    lv = cfg["letvins"]
+    return Node(
+        package="holybro_vio", executable="letvins_start.py", name="let_vins_estimator",
+        arguments=["--template", resolve(lv["template"]), "--run-dir", run_dir, "--camera", lv["camera"],
+                   "--camera-prefix", camera_prefix(cfg), "--source", source, "--front-end", lv["front_end"],
+                   "--let-device", lv["let_device"], "--let-threads", str(lv["let_threads"])],
+        parameters=[{"max_image_queue": lv["max_image_queue"], "publish_tf": lv["publish_tf"], "publish_path": False,
+                     "imu_reliable": False, "image_reliable": True}],
+        output="screen", emulate_tty=True, on_exit=Shutdown(reason="LET-VINS has ended"))
+
+
+def estimator(cfg, vio, run_dir, source):
+    """The estimator vio:= picks (OpenVINS or LET-VINS) on source (live or a bag folder)"""
+    return (openvins if vio == "openvins" else letvins)(cfg, run_dir, source)
+
+
+def vio_pose(cfg, run_dir, sim_time, ground_truth, vio):
+    """vio_pose.py: the camera pose from the estimator's IMU pose, /tf global -> camera_link, the status line.
+    sim_time: its clock (for the delay) is /clock (a replay's bag player) instead of this computer's. ground_truth
+    mocap: it publishes the camera pose only while the mocap is there (a pose at most ground_truth.max_age old)"""
     pose, gt = cfg["pose"], cfg["ground_truth"]
     return Node(
         package="holybro_vio", executable="vio_pose.py", name="vio_pose",
-        arguments=["--imu-pose-topic", "/ov_msckf/poseimu",
-                   "--imucam", os.path.join(run_dir, "openvins", "kalibr_imucam_chain.yaml"),
+        arguments=["--estimator", vio, "--imu-pose-topic", IMU_POSE[vio],
+                   "--extrinsics", os.path.join(run_dir, vio, EXTRINSICS[vio]),
                    "--camera-info-topic", camera_prefix(cfg) + "/infra1/camera_info",  # cam0 is infra1, stereo or not
                    "--topic", pose["topic"], "--period", str(pose["period"]),
                    "--mocap-topic", gt["mocap_topic"] if ground_truth == "mocap" else "none",
@@ -227,10 +269,10 @@ def gt_topics(cfg, ground_truth, raw):
     return [cfg["ground_truth"]["topic"]] + ([cfg["ground_truth"]["mocap_topic"]] if raw else [])
 
 
-def input_topics(cfg):
-    """The camera topics OpenVINS uses (openvins.camera): each stream's images and camera_info, then the IMU"""
+def input_topics(cfg, vio):
+    """The camera topics the estimator uses (<vio>.camera): each stream's images and camera_info, then the IMU"""
     prefix = camera_prefix(cfg)
-    streams = STREAMS[cfg["openvins"]["camera"]]
+    streams = STREAMS[cfg[vio]["camera"]]
     return [prefix + "/%s/%s" % (s, kind) for s in streams for kind in ("image_rect_raw", "camera_info")] + \
         [prefix + "/imu"]
 
@@ -240,3 +282,50 @@ def bag_record(cfg, bag_dir, topics):
         cmd=["ros2", "bag", "record", "-s", cfg["record"]["storage"], "--max-cache-size",
              str(cfg["record"]["max_cache_size"]), "-o", bag_dir] + topics,
         name="bag_record", output="screen")
+
+
+LIVE_ARGS = [
+    ("config", "holybro_vio.yaml", "the settings: a file name in holybro_vio's config folder, or a path"),
+    ("run", "", "the run's name (its folder); empty: the start time, e.g. 2026-12-01_14-05-09"),
+    ("record", "poses", "poses: a bag of the VIO poses in <files.data_dir>/<run>/bag | all: also the input (images, "
+                        "camera_info, IMU) | none: no bag, nothing kept"),
+    ("ground_truth", "none", "none | mocap: the mocap's camera pose (ground_truth in the YAML), started at the VIO's "
+                             "first pose, on ground_truth.topic and in the bag"),
+    ("gnss", "false", "true: the bag also records gnss.topic, the UM982's GPSFix (gnss.launch.py runs the receiver; "
+                      "holybro_vio.launch.py gnss:=true starts it)"),
+]
+RECORD = ("poses", "all", "none")
+
+
+def live_run(context, vio):
+    """openvins.launch.py's and letvins.launch.py's actions (LIVE_ARGS): the estimator on the live camera, vio_pose,
+    gt_pose with ground_truth:=mocap, and the bag"""
+    path, cfg = load(context)
+    record = choice(context, "record", RECORD)
+    ground_truth = choice(context, "ground_truth", GROUND_TRUTH)
+    gnss = flag(context, "gnss")
+    installed("%s_start.py" % vio)  # before the run's folder is made
+    if ground_truth == "mocap":
+        installed("gt_pose.py")
+    keep = record != "none"
+    run_dir, bag_dir = run_folder(context, cfg, path, keep, start_time())
+    actions = dds(cfg, vio) + [LogInfo(msg="[%s] run %s, record %s, camera %s (%s), ground truth %s, gnss %s"
+                                       % (vio, run_dir, record, camera_prefix(cfg), cfg[vio]["camera"], ground_truth,
+                                          "recorded (%s)" % cfg["gnss"]["topic"] if gnss and keep
+                                          else "not recorded"))]
+    actions.append(estimator(cfg, vio, run_dir, "live"))
+    actions.append(vio_pose(cfg, run_dir, False, ground_truth, vio))
+    if ground_truth == "mocap":
+        actions.append(gt_pose(cfg, sim_time=False))
+        if cfg["dds"]["localhost_only"]:
+            actions.append(LogInfo(msg="[%s] dds.localhost_only is true: %s must be published on this computer; "
+                                       "from a mocap client on another computer it needs localhost_only false"
+                                       % (vio, cfg["ground_truth"]["mocap_topic"])))
+    if keep:
+        topics = [cfg["pose"]["topic"]] + pose_topics(vio) + gt_topics(cfg, ground_truth, record == "all")
+        if record == "all":
+            topics += input_topics(cfg, vio)
+        if gnss:
+            topics.append(cfg["gnss"]["topic"])
+        actions.append(bag_record(cfg, bag_dir, topics))
+    return actions

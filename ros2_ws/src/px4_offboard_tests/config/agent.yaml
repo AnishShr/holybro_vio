@@ -1,0 +1,18 @@
+# agent.launch.py: PX4's uXRCE-DDS agent on the X650's Jetson, the bridge between PX4 (the Pixhawk 6X on the Jetson
+# baseboard) and ROS 2 (/fmu/in/..., /fmu/out/...). Every key is required. Built by setup_workspace.py's agent step
+# (setup.yaml agent.root). The ROS 2 domain is PX4's UXRCE_DDS_DOM_ID (10, JETSON_X650.md), not ROS_DOMAIN_ID.
+# jetson_x650, new: not run yet; the addresses are the PX4 docs' for the Jetson baseboard (JETSON_X650.md "2. PX4").
+agent:
+  executable: ~/microxrcedds_agent/bin/MicroXRCEAgent   # setup.yaml agent.root + bin/
+  library_path: ~/microxrcedds_agent/lib                # its own Fast-DDS 2.14 (not ROS's), put first on LD_LIBRARY_PATH
+  # udp4: over the baseboard's internal Ethernet switch (the Pixhawk must be powered: the switch is on its side).
+  #   PX4: UXRCE_DDS_CFG 1000 (Ethernet), UXRCE_DDS_AG_IP 170461697 (= 10.41.10.1, this Jetson), UXRCE_DDS_PRT
+  #   udp_port; PX4's own address 10.41.10.2 (its default)
+  # serial: PX4's TELEM2 to the Jetson's UART on the baseboard. PX4: MAV_1_CONFIG 0 (MAVLink off TELEM2),
+  #   UXRCE_DDS_CFG 102 (TELEM2), SER_TEL2_BAUD baudrate
+  transport: udp4
+  udp_port: 8888                  # (udp4) UXRCE_DDS_PRT
+  jetson_address: 10.41.10.1      # (udp4) the address PX4 sends to: the launch warns if no interface here has it
+  serial_device: /dev/ttyTHS1     # (serial) the Jetson's UART to TELEM2; the user needs the dialout group
+  baudrate: 921600                # (serial) SER_TEL2_BAUD
+  verbosity: 4                    # -v: 4 = each session, participant, topic created (PX4 connecting); 6 = every message

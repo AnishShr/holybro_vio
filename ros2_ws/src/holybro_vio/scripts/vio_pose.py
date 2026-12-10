@@ -1,47 +1,52 @@
 #!/usr/bin/env python3
-"""The VIO camera pose for the bag and rviz, and one status line per period, from OpenVINS's IMU pose.
+"""The VIO camera pose for the bag and rviz, and one status line per period, from the estimator's IMU pose.
 
-OpenVINS publishes the IMU's pose (/ov_msckf/poseimu). This node turns each one into the pose of the left infrared
-camera's optical frame (OpenVINS's cam0: z forward, x right, y down), with the extrinsics OpenVINS itself was given
-(T_imu_cam of cam0 in <run>/openvins/kalibr_imucam_chain.yaml, written by openvins_start.py), and publishes:
+The estimator publishes the IMU's pose: OpenVINS on /ov_msckf/poseimu (PoseWithCovarianceStamped, frame "global"),
+LET-VINS on /let_vins_estimator/odometry (Odometry, frame "world", no covariance). This node turns each one into the
+pose of the left infrared camera's optical frame (the estimator's cam0: z forward, x right, y down), with the
+extrinsics the estimator itself was given (--extrinsics: OpenVINS's T_imu_cam of cam0 in
+<run>/openvins/kalibr_imucam_chain.yaml, written by openvins_start.py; LET-VINS's body_T_cam0 in
+<run>/letvins/vins.yaml, written by letvins_start.py), and publishes:
 
-  --topic   nav_msgs/Odometry: header = poseimu's (frame "global": OpenVINS's world, z up, origin where it
-            initialised; stamp = the image's capture time), child_frame_id = the camera's frame (its camera_info's,
+  --topic   nav_msgs/Odometry: header = the IMU pose's stamp (the image's capture time) in frame "global" (the
+            estimator's world, z up, origin where it initialised; LET-VINS's "world" is published as global too, so
+            rviz, gt_pose and the bag are the same for both), child_frame_id = the camera's frame (its camera_info's,
             e.g. camera_infra1_optical_frame), the camera's pose and its 6x6 covariance (position in global,
-            orientation in the camera's frame); twist not filled (zeros)
+            orientation in the camera's frame; zeros from LET-VINS, which gives none); twist not filled (zeros)
   /tf       global -> the root of the camera's /tf_static tree (camera_link), placed so that the camera's frame in
             the tree is exactly the pose above. The driver's static tree (cameras, IMU) then hangs under global: one
             tree, no frames of its own. Nothing is published on /tf until /tf_static links the camera's frame to a
-            parent (the driver publishes it at start, long before OpenVINS's first pose)
+            parent (the driver publishes it at start, long before the estimator's first pose)
 
 and one line per period on the launch's screen, readable over ssh without rviz:
 
   [vio_pose] 15.0 Hz, delay 48 ms (max 71), camera at (0.12, -0.03, 0.85) m, std 0.02 m, 3.2 m travelled
 
-  Hz        poses per second (one per image OpenVINS processed: the camera's rate if it keeps up)
+  Hz        poses per second (OpenVINS: one per image it processed, the camera's rate if it keeps up;
+            LET-VINS: one per back-end solve, half the camera's rate with multiple_thread 1)
   delay     now minus the newest pose's stamp (the image's capture time on this computer's clock), and the largest
-            in the period. If it climbs, OpenVINS is slower than the camera: see the README (CPU). "Now" is the
+            in the period. If it climbs, the estimator is slower than the camera: see the README (CPU). "Now" is the
             node's clock: in a replay (use_sim_time, replay.launch.py) the bag's /clock, so the delay is in the
             bag's time (real delay x the playback rate). The status period runs on the same clock, so Hz stays
             poses per second of camera time at any playback rate
   camera at the camera's position in global [m]
-  std       the position's standard deviation from the filter's covariance [m]
+  std       the position's standard deviation from the filter's covariance [m] (OpenVINS; "-" for LET-VINS)
   travelled path length since initialisation [m]
 
-Before the first pose it says what OpenVINS waits for.
+Before the first pose it says what the estimator waits for.
 
 No GT, no camera pose (--mocap-topic, ground_truth:=mocap): the topic and /tf are published only while the mocap is
-there, i.e. its newest pose came at most --mocap-max-age s ago (on the node's clock). OpenVINS runs regardless, and
+there, i.e. its newest pose came at most --mocap-max-age s ago (on the node's clock). The estimator runs regardless, and
 the status line goes on; it says when poses are held and how many:
 
   [vio_pose] 15.0 Hz, ..., 3.2 m travelled; NOT PUBLISHED: 15 (no mocap on /vrpn_mocap/holybro_px4/pose for 2.4 s)
 
 The mocap is subscribed raw (not deserialised): only its arrival counts (<= 60 per second from the laptop's launch).
-Writes no files. Started by launch/openvins.launch.py and launch/replay.launch.py.
+Writes no files. Started by launch/openvins.launch.py, letvins.launch.py and replay.launch.py.
 
-  vio_pose.py --imu-pose-topic /ov_msckf/poseimu --imucam PATH --camera-info-topic /camera/infra1/camera_info
-              --topic /holybro_vio/camera_pose --period 1.0 --mocap-topic none|TOPIC --mocap-max-age 0.5
-              [--ros-args ...]
+  vio_pose.py --estimator openvins|letvins --imu-pose-topic /ov_msckf/poseimu --extrinsics PATH
+              --camera-info-topic /camera/infra1/camera_info --topic /holybro_vio/camera_pose --period 1.0
+              --mocap-topic none|TOPIC --mocap-max-age 0.5 [--ros-args ...]
 """
 import argparse
 import math
@@ -62,6 +67,8 @@ from sensor_msgs.msg import CameraInfo
 from tf2_msgs.msg import TFMessage
 
 NAME = "vio_pose"
+WORLD = "global"  # the frame of the published pose and /tf (OpenVINS's own name for its world)
+LABEL = {"openvins": "OpenVINS", "letvins": "LET-VINS"}
 
 
 def say(msg, *args):
@@ -104,13 +111,21 @@ def skew(v):
     return np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
 
 
-def load_T_imu_cam0(path):
-    """cam0's T_imu_cam (p_imu = T_imu_cam * p_cam) from OpenVINS's kalibr_imucam_chain.yaml"""
-    with open(path) as f:
-        chain = yaml.safe_load(re.sub(r"\A%YAML:1.0[^\n]*\n", "", f.read())) or {}
-    T = np.array(chain.get("cam0", {}).get("T_imu_cam", []), dtype=float)
+def load_T_imu_cam0(path, estimator):
+    """cam0's T_imu_cam (p_imu = T_imu_cam * p_cam): OpenVINS's kalibr_imucam_chain.yaml (cam0 T_imu_cam) or LET-VINS's
+    vins.yaml (body_T_cam0, an OpenCV matrix)"""
+    if estimator == "openvins":
+        with open(path) as f:
+            chain = yaml.safe_load(re.sub(r"\A%YAML:1.0[^\n]*\n", "", f.read())) or {}
+        T, what = np.array(chain.get("cam0", {}).get("T_imu_cam", []), dtype=float), "cam0 T_imu_cam"
+    else:
+        import cv2
+        fs = cv2.FileStorage(path, cv2.FILE_STORAGE_READ)
+        node = fs.getNode("body_T_cam0")
+        T, what = (np.zeros(0) if node.empty() else np.array(node.mat(), dtype=float)), "body_T_cam0"
+        fs.release()
     if T.shape != (4, 4) or not np.allclose(T[:3, :3] @ T[:3, :3].T, np.eye(3), atol=1e-6):
-        raise ValueError("%s: cam0 T_imu_cam is not a 4x4 rigid transform" % path)
+        raise ValueError("%s: %s is not a 4x4 rigid transform" % (path, what))
     return T
 
 
@@ -126,7 +141,7 @@ def transform_matrix(tf):
 class Pose:
     def __init__(self, node, a):
         self.node, self.a = node, a
-        self.T_imu_cam = None  # read at the first pose: openvins_start.py writes the file before OpenVINS starts
+        self.T_imu_cam = None  # read at the first pose: <vio>_start.py writes the file before the estimator starts
         self.cam_frame = None  # the camera's frame, from its camera_info
         self.static = {}  # /tf_static: {child: (parent, T_parent_child)}
         self.root = None  # (root frame, T_cam_root) up /tf_static from the camera's frame; None: to look up again
@@ -141,15 +156,17 @@ class Pose:
                                                  QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT))
         node.create_subscription(TFMessage, "/tf_static", self.on_tf_static, QoSProfile(
             depth=100, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
-        node.create_subscription(PoseWithCovarianceStamped, a.imu_pose_topic, self.on_pose, QoSProfile(depth=50))
+        # both carry pose.pose and pose.covariance
+        msg_type = PoseWithCovarianceStamped if a.estimator == "openvins" else Odometry
+        node.create_subscription(msg_type, a.imu_pose_topic, self.on_pose, QoSProfile(depth=50))
         if a.mocap_topic != "none":  # raw: only the arrival counts, no deserialising at the mocap's rate
             node.create_subscription(PoseStamped, a.mocap_topic, self.on_mocap,
                                      QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT), raw=True)
             say("the camera pose is published only while the mocap is there (%s, newest at most %g s old)",
                 a.mocap_topic, a.mocap_max_age)
         node.create_timer(a.period, self.report)
-        say("%s -> %s and /tf (global -> the root of the camera's static tree), cam0's extrinsics from %s",
-            a.imu_pose_topic, a.topic, a.imucam)
+        say("%s (%s) -> %s and /tf (global -> the root of the camera's static tree), cam0's extrinsics from %s",
+            a.imu_pose_topic, LABEL[a.estimator], a.topic, a.extrinsics)
 
     def now(self):
         """The node's clock [s]: this computer's, or /clock with use_sim_time (a replay: the bag's time)"""
@@ -188,7 +205,7 @@ class Pose:
 
     def on_pose(self, msg):
         if self.T_imu_cam is None:
-            self.T_imu_cam = load_T_imu_cam0(self.a.imucam)
+            self.T_imu_cam = load_T_imu_cam0(self.a.extrinsics, self.a.estimator)
             self.R_ic, self.p_ic = self.T_imu_cam[:3, :3], self.T_imu_cam[:3, 3]
             self.q_ic = rot_to_quat(self.R_ic)
             say("cam0 at (%.4f, %.4f, %.4f) m in the IMU frame", *self.p_ic)
@@ -206,7 +223,7 @@ class Pose:
         q_gc /= np.linalg.norm(q_gc)
 
         # OpenVINS's covariance: [position in global, orientation error in the IMU's frame] (JPL, local). The camera's:
-        # dp_c = dp_i - R_gi [p_ic]x dtheta_i, dtheta_c = R_ci dtheta_i
+        # dp_c = dp_i - R_gi [p_ic]x dtheta_i, dtheta_c = R_ci dtheta_i. LET-VINS's: zeros, which stay zeros
         J = np.zeros((6, 6))
         J[:3, :3] = np.eye(3)
         J[:3, 3:] = -R_gi @ skew(self.p_ic)
@@ -215,6 +232,7 @@ class Pose:
 
         odom = Odometry()
         odom.header = msg.header
+        odom.header.frame_id = WORLD  # LET-VINS's "world"
         odom.child_frame_id = self.cam_frame
         o = odom.pose.pose
         o.position.x, o.position.y, o.position.z = (float(v) for v in p_gc)
@@ -223,7 +241,7 @@ class Pose:
         missing = self.mocap_missing()
         if missing is None:
             self.pub.publish(odom)
-            self.publish_tf(msg.header, R_gi @ self.R_ic, p_gc)
+            self.publish_tf(odom.header, R_gi @ self.R_ic, p_gc)
         else:
             self.held += 1
         if (missing is not None) != self.holding:
@@ -264,20 +282,25 @@ class Pose:
         if self.last is None:
             waited = now - self.t_start
             if int(waited) % 5 == 0 or waited < self.a.period * 1.5:
-                say("no pose yet (%.0f s): OpenVINS initialises once the drone has stood still for ~2 s "
-                    "(on the ground, motors off), then publishes while it stands; it first waits for the camera. "
-                    "None after that: README step 5", waited)
+                if self.a.estimator == "openvins":
+                    say("no pose yet (%.0f s): OpenVINS initialises once the drone has stood still for ~2 s "
+                        "(on the ground, motors off), then publishes while it stands; it first waits for the camera. "
+                        "None after that: README step 5", waited)
+                else:
+                    say("no pose yet (%.0f s): LET-VINS loads LET-NET2 and waits for the camera, then initialises from "
+                        "its first frames (stereo: with the drone still; mono needs motion). README step 5", waited)
             return
         if self.count == 0:
-            say("no pose for %.1f s: OpenVINS stopped, or the camera did", now - self.t_last_msg)
+            say("no pose for %.1f s: %s stopped, or the camera did", now - self.t_last_msg, LABEL[self.a.estimator])
             return
         m = self.last
         stamp = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
         p = m.pose.pose.position
-        std = math.sqrt(max(0.0, float(np.trace(self.last_cov[:3, :3]))))
+        var = float(np.trace(self.last_cov[:3, :3]))
+        std = "%.2f m" % math.sqrt(var) if var > 0 else "-"  # LET-VINS: no covariance
         held = "; NOT PUBLISHED: %d (%s)" % (self.held, self.mocap_missing() or "the mocap is back") if self.held \
             else ""
-        say("%.1f Hz, delay %.0f ms (max %.0f), camera at (%.2f, %.2f, %.2f) m, std %.2f m, %.1f m travelled%s",
+        say("%.1f Hz, delay %.0f ms (max %.0f), camera at (%.2f, %.2f, %.2f) m, std %s, %.1f m travelled%s",
             self.count / self.a.period, 1000 * (self.now() - stamp), 1000 * self.max_delay, p.x, p.y, p.z, std,
             self.travelled, held)
         self.count, self.max_delay, self.held = 0, 0.0, 0
@@ -285,8 +308,11 @@ class Pose:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--imu-pose-topic", required=True, help="OpenVINS's IMU pose (PoseWithCovarianceStamped)")
-    ap.add_argument("--imucam", required=True, help="the run's openvins/kalibr_imucam_chain.yaml")
+    ap.add_argument("--estimator", required=True, choices=sorted(LABEL))
+    ap.add_argument("--imu-pose-topic", required=True, help="the estimator's IMU pose: OpenVINS's "
+                    "PoseWithCovarianceStamped, LET-VINS's Odometry")
+    ap.add_argument("--extrinsics", required=True, help="the run's openvins/kalibr_imucam_chain.yaml (OpenVINS) or "
+                    "letvins/vins.yaml (LET-VINS)")
     ap.add_argument("--camera-info-topic", required=True, help="cam0's camera_info (its frame)")
     ap.add_argument("--topic", required=True, help="the camera's pose (Odometry) to publish")
     ap.add_argument("--period", required=True, type=float, help="status line period [s]")
@@ -296,7 +322,7 @@ def main():
     a = ap.parse_args(remove_ros_args(sys.argv)[1:])
     if a.period <= 0 or a.mocap_max_age <= 0:
         sys.exit("%s: --period and --mocap-max-age must be > 0" % NAME)
-    a.imucam = os.path.abspath(os.path.expanduser(a.imucam))
+    a.extrinsics = os.path.abspath(os.path.expanduser(a.extrinsics))
     rclpy.init(args=sys.argv)
     node = rclpy.create_node(NAME)
     Pose(node, a)

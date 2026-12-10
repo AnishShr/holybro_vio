@@ -1,0 +1,54 @@
+%YAML:1.0
+
+# LET-VINS (LET-NET2 + VINS-Fusion, the ROS 2 port let_vins) on the drone's D435i: the settings the camera doesn't
+# give. letvins_start.py (letvins.launch.py, replay.launch.py vio:=letvins) writes the run's config,
+# <run>/letvins/vins.yaml, from the camera (topics, image size, cam0.yaml / cam1.yaml from camera_info, body_T_cam0/1
+# from /tf_static), holybro_vio.yaml's letvins section (flow_type, let_device, let_threads) and this file, which it
+# appends as it is. It stops if this file sets one of the values it writes. VINS-Fusion reads this with OpenCV: no
+# colon in a comment after a value (so the longer notes are on comment lines of their own).
+# Values as vio_humble's letvins_realsense_settings.yaml and its launch defaults (LET-NET2's own configs), except
+# where marked holybro_vio.
+
+#common parameters
+imu: 1
+
+#feature tracker parameters
+max_cnt: 150            # features tracked (GFTT tops up to this); LET-NET2's EuRoC config has 100 at 752x480
+min_dist: 30            # [px] between features, for 640 px wide images (letvins_start.py scales it to the camera)
+F_threshold: 1.0        # ransac threshold (pixel); LET-NET2's tracker doesn't call rejectWithF, so unused, as upstream
+# holybro_vio, show_track 0 = no tracking image (~/image_track): it costs CPU, and images don't cross the Wi-Fi
+show_track: 0
+flow_back: 1            # forward and backward optical flow (0.5 px check)
+# New features from GFTT (VINS-Fusion's). letvins_start.py writes detect_on and draw_on = let with front_end let
+# (detection, tracking and the drawn tracks all on LET-NET2's map, vio_humble's default), image with front_end klt
+# (no network at all)
+detector: "gftt"
+
+#optimization parameters
+# 1 = the back end in its own thread, on every second frame (VINS-Fusion's and LET-NET2's default), so ~7.5 poses per
+# second from a 15 Hz camera; 0 = every frame, in the image thread (needs front + back end in one frame time)
+multiple_thread: 1
+max_solver_time: 0.04   # [s] per solve (real time)
+max_num_iterations: 8   # solver iterations per frame
+keyframe_parallax: 10.0 # keyframe selection threshold [px]
+
+#imu parameters. holybro_vio: config/openvins/kalibr_imu_chain.yaml's densities (x10 for the PX4 Vision's propeller
+# vibration, see the README) times sqrt(200 Hz), VINS-Fusion's discrete per-sample values (vio_humble did the same)
+acc_n: 0.2937           # accelerometer measurement noise
+gyr_n: 0.02905          # gyroscope measurement noise
+acc_w: 0.005845         # accelerometer bias random walk
+gyr_w: 0.0001571        # gyroscope bias random walk
+g_norm: 9.81            # gravity magnitude
+
+#unsynchronization parameters. holybro_vio: Kalibr on the PX4 Vision's D435i (2026-11-09) at exposure 6000 us, as
+# config/openvins/estimator_config.yaml's timeshift_cam_imu (same sign: image stamp + td = IMU clock). Calibrate again
+# for another D435i
+estimate_td: 0          # static td
+td: 0.004104            # [s]
+
+#extrinsic parameters: body_T_cam0/1 from /tf_static (the factory values), fixed
+estimate_extrinsic: 0
+
+#loop closure parameters (LET-NET2's loop_fusion is not built)
+load_previous_pose_graph: 0
+save_image: 0

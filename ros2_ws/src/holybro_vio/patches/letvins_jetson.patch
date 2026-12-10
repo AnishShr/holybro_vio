@@ -1,0 +1,597 @@
+diff --git a/VINS/VINS-Fusion/camera_models/CMakeLists.txt b/VINS/VINS-Fusion/camera_models/CMakeLists.txt
+index 3b61190..3d94b2e 100644
+--- a/VINS/VINS-Fusion/camera_models/CMakeLists.txt
++++ b/VINS/VINS-Fusion/camera_models/CMakeLists.txt
+@@ -1,55 +1,24 @@
+-cmake_minimum_required(VERSION 2.8.3)
++# ROS 2 (ament_cmake) build of LET-NET2's camodocal camera models (holybro_vio patch letvins_jetson.patch): the same
++# port as SuperVINS's camera_models in vio_humble (supervins_ros2.patch), and its OpenCV 4 constants in the three .cc
++# files. The code has no ROS in it; only the catkin parts are replaced. Only the library is built (let_vins links it),
++# not the Calibrations program. Ceres: Ubuntu 22.04's 2.0 (libceres-dev) is enough for it.
++cmake_minimum_required(VERSION 3.8)
+ project(camera_models)
+ 
+ set(CMAKE_BUILD_TYPE "Release")
+-set(CMAKE_CXX_FLAGS "-std=c++11")
++set(CMAKE_CXX_STANDARD 17)
+ set(CMAKE_CXX_FLAGS_RELEASE "-O3 -fPIC")
+ 
+-find_package(catkin REQUIRED COMPONENTS
+-    roscpp
+-    std_msgs
+-    )
+-
+-find_package(Boost REQUIRED COMPONENTS filesystem program_options system)
++find_package(ament_cmake REQUIRED)
++find_package(Boost REQUIRED COMPONENTS filesystem system)
+ include_directories(${Boost_INCLUDE_DIRS})
+-
+ find_package(OpenCV REQUIRED)
+-
+-# set(EIGEN_INCLUDE_DIR "/usr/local/include/eigen3")
+ find_package(Ceres REQUIRED)
+ include_directories(${CERES_INCLUDE_DIRS})
+ 
+-
+-catkin_package(
+-    INCLUDE_DIRS include
+-    LIBRARIES camera_models
+-    CATKIN_DEPENDS roscpp std_msgs
+-#    DEPENDS system_lib
+-    )
+-
+-include_directories(
+-    ${catkin_INCLUDE_DIRS}
+-    )
+-
+ include_directories("include")
+ 
+-add_executable(Calibrations 
+-    src/intrinsic_calib.cc
+-    src/chessboard/Chessboard.cc
+-    src/calib/CameraCalibration.cc
+-    src/camera_models/Camera.cc
+-    src/camera_models/CameraFactory.cc
+-    src/camera_models/CostFunctionFactory.cc
+-    src/camera_models/PinholeCamera.cc
+-    src/camera_models/PinholeFullCamera.cc
+-    src/camera_models/CataCamera.cc
+-    src/camera_models/EquidistantCamera.cc
+-    src/camera_models/ScaramuzzaCamera.cc
+-    src/sparse_graph/Transform.cc
+-    src/gpl/gpl.cc
+-    src/gpl/EigenQuaternionParameterization.cc)
+-
+-add_library(camera_models
++add_library(camera_models SHARED
+     src/chessboard/Chessboard.cc
+     src/calib/CameraCalibration.cc
+     src/camera_models/Camera.cc
+@@ -64,5 +33,11 @@ add_library(camera_models
+     src/gpl/gpl.cc
+     src/gpl/EigenQuaternionParameterization.cc)
+ 
+-target_link_libraries(Calibrations ${Boost_LIBRARIES} ${OpenCV_LIBS} ${CERES_LIBRARIES})
+ target_link_libraries(camera_models ${Boost_LIBRARIES} ${OpenCV_LIBS} ${CERES_LIBRARIES})
++
++install(DIRECTORY include/ DESTINATION include)
++install(TARGETS camera_models ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
++
++ament_export_include_directories(include)
++ament_export_libraries(camera_models)
++ament_package()
+diff --git a/VINS/VINS-Fusion/camera_models/COLCON_IGNORE b/VINS/VINS-Fusion/camera_models/COLCON_IGNORE
+deleted file mode 100644
+index ab3df22..0000000
+--- a/VINS/VINS-Fusion/camera_models/COLCON_IGNORE
++++ /dev/null
+@@ -1 +0,0 @@
+-# vio_bringup patch letvins_ros2.patch: not built by colcon (catkin package, or not a ROS package)
+diff --git a/VINS/VINS-Fusion/camera_models/package.xml b/VINS/VINS-Fusion/camera_models/package.xml
+index 7c28ebb..a2ae0ee 100644
+--- a/VINS/VINS-Fusion/camera_models/package.xml
++++ b/VINS/VINS-Fusion/camera_models/package.xml
+@@ -1,54 +1,17 @@
+ <?xml version="1.0"?>
+-<package>
++<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
++<!-- ROS 2 (ament_cmake) manifest (holybro_vio patch letvins_jetson.patch), as SuperVINS's camera_models port in
++     vio_humble. System dependencies: Boost, OpenCV, Ceres (Ubuntu 22.04's apt packages). -->
++<package format="3">
+   <name>camera_models</name>
+   <version>0.0.0</version>
+-  <description>The camera_models package</description>
+-
+-  <!-- One maintainer tag required, multiple allowed, one person per tag --> 
+-  <!-- Example:  -->
+-  <!-- <maintainer email="jane.doe@example.com">Jane Doe</maintainer> -->
++  <description>The camera_models package (camodocal), as used by LET-NET2's VINS-Fusion (let_vins)</description>
+   <maintainer email="dvorak@todo.todo">dvorak</maintainer>
+-
+-
+-  <!-- One license tag required, multiple allowed, one license per tag -->
+-  <!-- Commonly used license strings: -->
+-  <!--   BSD, MIT, Boost Software License, GPLv2, GPLv3, LGPLv2.1, LGPLv3 -->
+   <license>TODO</license>
+ 
++  <buildtool_depend>ament_cmake</buildtool_depend>
+ 
+-  <!-- Url tags are optional, but mutiple are allowed, one per tag -->
+-  <!-- Optional attribute type can be: website, bugtracker, or repository -->
+-  <!-- Example: -->
+-  <!-- <url type="website">http://wiki.ros.org/camera_model</url> -->
+-
+-
+-  <!-- Author tags are optional, mutiple are allowed, one per tag -->
+-  <!-- Authors do not have to be maintianers, but could be -->
+-  <!-- Example: -->
+-  <!-- <author email="jane.doe@example.com">Jane Doe</author> -->
+-
+-
+-  <!-- The *_depend tags are used to specify dependencies -->
+-  <!-- Dependencies can be catkin packages or system dependencies -->
+-  <!-- Examples: -->
+-  <!-- Use build_depend for packages you need at compile time: -->
+-  <!--   <build_depend>message_generation</build_depend> -->
+-  <!-- Use buildtool_depend for build tool packages: -->
+-  <!--   <buildtool_depend>catkin</buildtool_depend> -->
+-  <!-- Use run_depend for packages you need at runtime: -->
+-  <!--   <run_depend>message_runtime</run_depend> -->
+-  <!-- Use test_depend for packages you need only for testing: -->
+-  <!--   <test_depend>gtest</test_depend> -->
+-  <buildtool_depend>catkin</buildtool_depend>
+-  <build_depend>roscpp</build_depend>
+-  <build_depend>std_msgs</build_depend>
+-  <run_depend>roscpp</run_depend>
+-  <run_depend>std_msgs</run_depend>
+-
+-
+-  <!-- The export tag contains other, unspecified, tags -->
+   <export>
+-    <!-- Other tools can request additional information be placed here -->
+-
++    <build_type>ament_cmake</build_type>
+   </export>
+-</package>
+\ No newline at end of file
++</package>
+diff --git a/VINS/VINS-Fusion/camera_models/src/calib/CameraCalibration.cc b/VINS/VINS-Fusion/camera_models/src/calib/CameraCalibration.cc
+index 10543e9..76b1d9d 100644
+--- a/VINS/VINS-Fusion/camera_models/src/calib/CameraCalibration.cc
++++ b/VINS/VINS-Fusion/camera_models/src/calib/CameraCalibration.cc
+@@ -232,7 +232,7 @@ CameraCalibration::drawResults(std::vector<cv::Mat>& images) const
+         cv::Mat& image = images.at(i);
+         if (image.channels() == 1)
+         {
+-            cv::cvtColor(image, image, CV_GRAY2RGB);
++            cv::cvtColor(image, image, cv::COLOR_GRAY2BGR);
+         }
+ 
+         std::vector<cv::Point2f> estImagePoints;
+@@ -250,12 +250,12 @@ CameraCalibration::drawResults(std::vector<cv::Mat>& images) const
+             cv::circle(image,
+                        cv::Point(cvRound(pObs.x * drawMultiplier),
+                                  cvRound(pObs.y * drawMultiplier)),
+-                       5, green, 2, CV_AA, drawShiftBits);
++                       5, green, 2, cv::LINE_AA, drawShiftBits);
+ 
+             cv::circle(image,
+                        cv::Point(cvRound(pEst.x * drawMultiplier),
+                                  cvRound(pEst.y * drawMultiplier)),
+-                       5, red, 2, CV_AA, drawShiftBits);
++                       5, red, 2, cv::LINE_AA, drawShiftBits);
+ 
+             float error = cv::norm(pObs - pEst);
+ 
+@@ -272,7 +272,7 @@ CameraCalibration::drawResults(std::vector<cv::Mat>& images) const
+ 
+         cv::putText(image, oss.str(), cv::Point(10, image.rows - 10),
+                     cv::FONT_HERSHEY_COMPLEX, 0.5, cv::Scalar(255, 255, 255),
+-                    1, CV_AA);
++                    1, cv::LINE_AA);
+     }
+ }
+ 
+diff --git a/VINS/VINS-Fusion/camera_models/src/chessboard/Chessboard.cc b/VINS/VINS-Fusion/camera_models/src/chessboard/Chessboard.cc
+index 4c0a761..097d9d7 100644
+--- a/VINS/VINS-Fusion/camera_models/src/chessboard/Chessboard.cc
++++ b/VINS/VINS-Fusion/camera_models/src/chessboard/Chessboard.cc
+@@ -17,13 +17,13 @@ Chessboard::Chessboard(cv::Size boardSize, cv::Mat& image)
+ {
+     if (image.channels() == 1)
+     {
+-        cv::cvtColor(image, mSketch, CV_GRAY2BGR);
++        cv::cvtColor(image, mSketch, cv::COLOR_GRAY2BGR);
+         image.copyTo(mImage);
+     }
+     else
+     {
+         image.copyTo(mSketch);
+-        cv::cvtColor(image, mImage, CV_BGR2GRAY);
++        cv::cvtColor(image, mImage, cv::COLOR_BGR2GRAY);
+     }
+ }
+ 
+@@ -31,10 +31,10 @@ void
+ Chessboard::findCorners(bool useOpenCV)
+ {
+     mCornersFound = findChessboardCorners(mImage, mBoardSize, mCorners,
+-                                          CV_CALIB_CB_ADAPTIVE_THRESH +
+-                                          CV_CALIB_CB_NORMALIZE_IMAGE +
+-                                          CV_CALIB_CB_FILTER_QUADS +
+-                                          CV_CALIB_CB_FAST_CHECK,
++                                          cv::CALIB_CB_ADAPTIVE_THRESH +
++                                          cv::CALIB_CB_NORMALIZE_IMAGE +
++                                          cv::CALIB_CB_FILTER_QUADS +
++                                          cv::CALIB_CB_FAST_CHECK,
+                                           useOpenCV);
+ 
+     if (mCornersFound)
+@@ -141,24 +141,24 @@ Chessboard::findChessboardCornersImproved(const cv::Mat& image,
+     // Image histogram normalization and
+     // BGR to Grayscale image conversion (if applicable)
+     // MARTIN: Set to "false"
+-    if (image.channels() != 1 || (flags & CV_CALIB_CB_NORMALIZE_IMAGE))
++    if (image.channels() != 1 || (flags & cv::CALIB_CB_NORMALIZE_IMAGE))
+     {
+         cv::Mat norm_img(image.rows, image.cols, CV_8UC1);
+ 
+         if (image.channels() != 1)
+         {
+-            cv::cvtColor(image, norm_img, CV_BGR2GRAY);
++            cv::cvtColor(image, norm_img, cv::COLOR_BGR2GRAY);
+             img = norm_img;
+         }
+ 
+-        if (flags & CV_CALIB_CB_NORMALIZE_IMAGE)
++        if (flags & cv::CALIB_CB_NORMALIZE_IMAGE)
+         {
+             cv::equalizeHist(image, norm_img);
+             img = norm_img;
+         }
+     }
+ 
+-    if (flags & CV_CALIB_CB_FAST_CHECK)
++    if (flags & cv::CALIB_CB_FAST_CHECK)
+     {
+         if (!checkChessboard(img, patternSize))
+         {
+@@ -189,13 +189,13 @@ Chessboard::findChessboardCornersImproved(const cv::Mat& image,
+             cv::Mat thresh_img;
+ 
+             // convert the input grayscale image to binary (black-n-white)
+-            if (flags & CV_CALIB_CB_ADAPTIVE_THRESH)
++            if (flags & cv::CALIB_CB_ADAPTIVE_THRESH)
+             {
+                 int blockSize = lround(prevSqrSize == 0 ?
+                     std::min(img.cols,img.rows)*(k%2 == 0 ? 0.2 : 0.1): prevSqrSize*2)|1;
+ 
+                 // convert to binary
+-                cv::adaptiveThreshold(img, thresh_img, 255, CV_ADAPTIVE_THRESH_MEAN_C, CV_THRESH_BINARY, blockSize, (k/2)*5);
++                cv::adaptiveThreshold(img, thresh_img, 255, cv::ADAPTIVE_THRESH_MEAN_C, cv::THRESH_BINARY, blockSize, (k/2)*5);
+             }
+             else
+             {
+@@ -204,7 +204,7 @@ Chessboard::findChessboardCornersImproved(const cv::Mat& image,
+                 int thresh_level = lround(mean - 10);
+                 thresh_level = std::max(thresh_level, 10);
+ 
+-                cv::threshold(img, thresh_img, thresh_level, 255, CV_THRESH_BINARY);
++                cv::threshold(img, thresh_img, thresh_level, 255, cv::THRESH_BINARY);
+             }
+ 
+             // MARTIN's Code
+@@ -212,8 +212,8 @@ Chessboard::findChessboardCornersImproved(const cv::Mat& image,
+             // homogeneous dilation is performed, which is crucial for small,
+             // distorted checkers. Use the CROSS kernel first, since its action
+             // on the image is more subtle
+-            cv::Mat kernel1 = cv::getStructuringElement(CV_SHAPE_CROSS, cv::Size(3,3), cv::Point(1,1));
+-            cv::Mat kernel2 = cv::getStructuringElement(CV_SHAPE_RECT, cv::Size(3,3), cv::Point(1,1));
++            cv::Mat kernel1 = cv::getStructuringElement(cv::MORPH_CROSS, cv::Size(3,3), cv::Point(1,1));
++            cv::Mat kernel2 = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3,3), cv::Point(1,1));
+ 
+             if (dilations >= 1)
+                 cv::dilate(thresh_img, thresh_img, kernel1);
+@@ -317,7 +317,7 @@ Chessboard::findChessboardCornersImproved(const cv::Mat& image,
+         }
+ 
+         cv::cornerSubPix(image, corners, cv::Size(11, 11), cv::Size(-1,-1),
+-                         cv::TermCriteria(CV_TERMCRIT_EPS + CV_TERMCRIT_ITER, 30, 0.1));
++                         cv::TermCriteria(cv::TermCriteria::EPS + cv::TermCriteria::MAX_ITER, 30, 0.1));
+ 
+         return true;
+     }
+@@ -1172,7 +1172,7 @@ Chessboard::generateQuads(std::vector<ChessboardQuadPtr>& quads,
+     std::vector<cv::Vec4i> hierarchy;
+ 
+     // Initialize contour retrieving routine
+-    cv::findContours(image, contours, hierarchy, CV_RETR_CCOMP, CV_CHAIN_APPROX_SIMPLE);
++    cv::findContours(image, contours, hierarchy, cv::RETR_CCOMP, cv::CHAIN_APPROX_SIMPLE);
+ 
+     std::vector< std::vector<cv::Point> > quadContours;
+ 
+@@ -1238,7 +1238,7 @@ Chessboard::generateQuads(std::vector<ChessboardQuadPtr>& quads,
+             dp = pt[1] - pt[2];
+             double d4 = sqrt(dp.dot(dp));
+ 
+-            if (!(flags & CV_CALIB_CB_FILTER_QUADS) ||
++            if (!(flags & cv::CALIB_CB_FILTER_QUADS) ||
+                 (d3*4 > d4 && d4*4 > d3 && d3*d4 < area*1.5 && area > minSize &&
+                 d1 >= 0.15 * p && d2 >= 0.15 * p))
+             {
+@@ -1583,20 +1583,20 @@ Chessboard::checkChessboard(const cv::Mat& image, cv::Size patternSize) const
+     bool result = false;
+     for (float threshLevel = blackLevel; threshLevel < whiteLevel && !result; threshLevel += 20.0f)
+     {
+-        cv::threshold(white, thresh, threshLevel + blackWhiteGap, 255, CV_THRESH_BINARY);
++        cv::threshold(white, thresh, threshLevel + blackWhiteGap, 255, cv::THRESH_BINARY);
+ 
+         std::vector< std::vector<cv::Point> > contours;
+         std::vector<cv::Vec4i> hierarchy;
+ 
+         // Initialize contour retrieving routine
+-        cv::findContours(thresh, contours, hierarchy, CV_RETR_CCOMP, CV_CHAIN_APPROX_SIMPLE);
++        cv::findContours(thresh, contours, hierarchy, cv::RETR_CCOMP, cv::CHAIN_APPROX_SIMPLE);
+ 
+         std::vector<std::pair<float, int> > quads;
+         getQuadrangleHypotheses(contours, quads, 1);
+ 
+-        cv::threshold(black, thresh, threshLevel, 255, CV_THRESH_BINARY_INV);
++        cv::threshold(black, thresh, threshLevel, 255, cv::THRESH_BINARY_INV);
+ 
+-        cv::findContours(thresh, contours, hierarchy, CV_RETR_CCOMP, CV_CHAIN_APPROX_SIMPLE);
++        cv::findContours(thresh, contours, hierarchy, cv::RETR_CCOMP, cv::CHAIN_APPROX_SIMPLE);
+         getQuadrangleHypotheses(contours, quads, 0);
+ 
+         const size_t min_quads_count = patternSize.width * patternSize.height / 2;
+diff --git a/VINS/VINS-Fusion/vins_estimator/CMakeLists.txt b/VINS/VINS-Fusion/vins_estimator/CMakeLists.txt
+index f05f287..863816b 100644
+--- a/VINS/VINS-Fusion/vins_estimator/CMakeLists.txt
++++ b/VINS/VINS-Fusion/vins_estimator/CMakeLists.txt
+@@ -3,6 +3,9 @@
+ # gone: LET-NET2 runs in ONNX Runtime (/opt/onnxruntime in the vio_humble image, CUDA or CPU provider), from the model
+ # vio_bringup's export_letnet2_onnx.py writes (LET-NET2/weight/letnet2_desc.onnx). camera_models is SuperVINS's ROS 2
+ # build of camodocal (LET-NET2's own copy has a COLCON_IGNORE: same package name, and OpenCV 3 constants).
++# holybro_vio's letvins_jetson.patch (on the Jetson): camera_models is LET-NET2's own copy, ported to ROS 2 the same way;
++# ONNX Runtime from -DONNXRUNTIME_ROOTDIR=... (setup_workspace.py passes setup.yaml's onnxruntime.root), found at run
++# time through the installed programs' RPATH; Ceres 2.0 (Ubuntu 22.04's) is enough.
+ # Only the ROS node is built; the dataset test programs (KITTI, UMA-VI, deep sea) are not.
+ cmake_minimum_required(VERSION 3.8)
+ project(let_vins)
+@@ -19,12 +22,18 @@ foreach(dep ${ROS_DEPENDENCIES})
+ endforeach()
+ 
+ find_package(OpenCV REQUIRED)
+-find_package(Ceres REQUIRED)  # Ceres 2.1 in /usr/local (the vio_humble image)
+-set(ONNXRUNTIME_ROOTDIR "/opt/onnxruntime")
+-if(NOT EXISTS "${ONNXRUNTIME_ROOTDIR}/include/onnxruntime_cxx_api.h")
+-  message(FATAL_ERROR "ONNX Runtime not found in ${ONNXRUNTIME_ROOTDIR} (build in the vio_humble image)")
++find_package(Ceres REQUIRED)  # Ceres 2.1 in /usr/local (the vio_humble image); 2.0 (apt) on the Jetson
++if(NOT DEFINED ONNXRUNTIME_ROOTDIR)
++  set(ONNXRUNTIME_ROOTDIR "/opt/onnxruntime")
++endif()
++# Headers flat in include/ (the release archives) or in include/onnxruntime/ (cmake --install of a source build)
++if(EXISTS "${ONNXRUNTIME_ROOTDIR}/include/onnxruntime_cxx_api.h")
++  include_directories("${ONNXRUNTIME_ROOTDIR}/include")
++elseif(EXISTS "${ONNXRUNTIME_ROOTDIR}/include/onnxruntime/onnxruntime_cxx_api.h")
++  include_directories("${ONNXRUNTIME_ROOTDIR}/include/onnxruntime")
++else()
++  message(FATAL_ERROR "ONNX Runtime not found in ${ONNXRUNTIME_ROOTDIR} (-DONNXRUNTIME_ROOTDIR=...)")
+ endif()
+-include_directories("${ONNXRUNTIME_ROOTDIR}/include")
+ link_directories("${ONNXRUNTIME_ROOTDIR}/lib")
+ 
+ include_directories(${CERES_INCLUDE_DIRS})
+@@ -67,6 +76,8 @@ target_include_directories(let_image_node PRIVATE src)
+ ament_target_dependencies(let_image_node rclcpp sensor_msgs cv_bridge)
+ target_link_libraries(let_image_node ${OpenCV_LIBS} onnxruntime)
+ 
++# The installed programs find libonnxruntime.so (and it its CUDA provider, next to it) without LD_LIBRARY_PATH
++set_target_properties(let_vins_node let_image_node PROPERTIES INSTALL_RPATH "${ONNXRUNTIME_ROOTDIR}/lib")
+ install(TARGETS let_vins_node let_image_node DESTINATION lib/${PROJECT_NAME})
+ 
+ ament_package()
+diff --git a/VINS/VINS-Fusion/vins_estimator/package.xml b/VINS/VINS-Fusion/vins_estimator/package.xml
+index efcf019..ac6b701 100644
+--- a/VINS/VINS-Fusion/vins_estimator/package.xml
++++ b/VINS/VINS-Fusion/vins_estimator/package.xml
+@@ -2,7 +2,8 @@
+ <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+ <!-- ROS 2 (ament_cmake) manifest (vio_bringup patch letvins_ros2.patch). The catkin package was "vins". System
+      dependencies (OpenCV, Ceres 2.1, ONNX Runtime GPU in /opt/onnxruntime, CUDA, cuDNN) come from the vio_humble image;
+-     camera_models is SuperVINS's ROS 2 build in this workspace. -->
++     camera_models is SuperVINS's ROS 2 build in this workspace. On the Jetson (holybro_vio's letvins_jetson.patch):
++     LET-NET2's own camera_models, ported the same way; Ceres 2.0 and OpenCV from apt, ONNX Runtime built there. -->
+ <package format="3">
+   <name>let_vins</name>
+   <version>0.0.0</version>
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.cpp b/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.cpp
+index 0a8228a..2f724b4 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.cpp
++++ b/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.cpp
+@@ -180,10 +180,14 @@ void readParameters(std::string config_file)
+     MIN_PARALLAX = MIN_PARALLAX / FOCAL_LENGTH;
+ 
+     fsSettings["output_path"] >> OUTPUT_FOLDER;
+-    VINS_RESULT_PATH = OUTPUT_FOLDER + "/vio.csv";
+-    std::cout << "result path " << VINS_RESULT_PATH << std::endl;
+-    std::ofstream fout(VINS_RESULT_PATH, std::ios::out);
+-    fout.close();
++    // letvins_jetson.patch: output_path "" writes no vio.csv (the drone's poses go to a bag)
++    VINS_RESULT_PATH = OUTPUT_FOLDER.empty() ? "" : OUTPUT_FOLDER + "/vio.csv";
++    if (!VINS_RESULT_PATH.empty())
++    {
++        std::cout << "result path " << VINS_RESULT_PATH << std::endl;
++        std::ofstream fout(VINS_RESULT_PATH, std::ios::out);
++        fout.close();
++    }
+ 
+     ESTIMATE_EXTRINSIC = fsSettings["estimate_extrinsic"];
+     if (ESTIMATE_EXTRINSIC == 2)
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/let_vins_main.cpp b/VINS/VINS-Fusion/vins_estimator/src/let_vins_main.cpp
+index 92d4687..20a0007 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/let_vins_main.cpp
++++ b/VINS/VINS-Fusion/vins_estimator/src/let_vins_main.cpp
+@@ -18,11 +18,15 @@
+ // QoS: the IMU is subscribed best effort (as OpenVINS does; it then takes a RealSense driver's best-effort IMU as well
+ // as a bag's reliable one), the images reliable (a bag's, and a RealSense driver set to DEFAULT image QoS). The params
+ // imu_reliable and image_reliable change that, e.g. image_reliable:=false for a camera that publishes best effort.
++// holybro_vio's letvins_jetson.patch adds, for live runs on the drone: max_image_queue (images waiting per camera, the
++// oldest dropped beyond it; 0 none), publish_tf (false: no world -> body -> camera on /tf) and publish_path (false: no
++// ~/path), and a config output_path of "" writes no vio.csv.
+ 
+ #include <stdio.h>
+ #include <queue>
+ #include <map>
+ #include <thread>
++#include <chrono>
+ #include <mutex>
+ #include <cstdlib>
+ #include <rclcpp/rclcpp.hpp>
+@@ -45,6 +49,11 @@ queue<sensor_msgs::msg::Image::ConstSharedPtr> img0_buf;
+ queue<sensor_msgs::msg::Image::ConstSharedPtr> img1_buf;
+ //缓冲锁
+ std::mutex m_buf;
++// letvins_jetson.patch: param max_image_queue. Images waiting for the front end at most, per camera; when it is slower
++// than the camera the oldest are dropped, so the estimate stays current (0: no limit, as upstream, where the delay grows
++// for as long as it is too slow). The drops are counted and reported every 5 s.
++size_t max_image_queue = 0;
++size_t dropped_images = 0;
+ 
+ 
+ /// @brief 左目图像回调函数
+@@ -53,6 +62,11 @@ void img0_callback(const sensor_msgs::msg::Image::ConstSharedPtr img_msg)
+ {
+     m_buf.lock();
+     img0_buf.push(img_msg);
++    while (max_image_queue && img0_buf.size() > max_image_queue) // letvins_jetson.patch
++    {
++        img0_buf.pop();
++        dropped_images++;
++    }
+     m_buf.unlock();
+ }
+ 
+@@ -61,6 +75,8 @@ void img1_callback(const sensor_msgs::msg::Image::ConstSharedPtr img_msg)
+ {
+     m_buf.lock();
+     img1_buf.push(img_msg);
++    while (max_image_queue && img1_buf.size() > max_image_queue) // letvins_jetson.patch (dropped: counted for img0)
++        img1_buf.pop();
+     m_buf.unlock();
+ }
+ 
+@@ -93,8 +109,21 @@ cv::Mat getImageFromMsg(const sensor_msgs::msg::Image::ConstSharedPtr &img_msg)
+ // Synchronize the left and right images (0.003 s tolerance) and input the synchronized images into the estimator
+ void sync_process()
+ {
++    auto t_report = std::chrono::steady_clock::now();
++    size_t reported = 0;
+     while (rclcpp::ok())
+     {
++        if (max_image_queue && std::chrono::steady_clock::now() - t_report >= std::chrono::seconds(5))
++        {   // letvins_jetson.patch: the front end's drops in the last 5 s
++            t_report = std::chrono::steady_clock::now();
++            m_buf.lock();
++            size_t dropped = dropped_images;
++            m_buf.unlock();
++            if (dropped > reported)
++                ROS_WARN("%zu images dropped in 5 s: the front end is slower than the camera (max_image_queue %zu)",
++                         dropped - reported, max_image_queue);
++            reported = dropped;
++        }
+         if(STEREO)
+         {
+             cv::Mat image0, image1;
+@@ -259,6 +288,11 @@ int main(int argc, char **argv)
+     let_vins_logger_ref() = node->get_logger(); // letvins_ros2.patch: logs under the node's name (launch may rename it)
+     const bool imu_reliable = node->declare_parameter<bool>("imu_reliable", false);
+     const bool image_reliable = node->declare_parameter<bool>("image_reliable", true);
++    // letvins_jetson.patch: live on the drone
++    const int64_t max_queue = node->declare_parameter<int64_t>("max_image_queue", 0);
++    max_image_queue = max_queue > 0 ? static_cast<size_t>(max_queue) : 0;
++    PUBLISH_TF = node->declare_parameter<bool>("publish_tf", true);
++    PUBLISH_PATH = node->declare_parameter<bool>("publish_path", true);
+ 
+     string config_file = args[1];
+     printf("config_file: %s\n", config_file.c_str());
+@@ -332,6 +366,8 @@ int main(int argc, char **argv)
+     ROS_INFO("subscribed: IMU %s (%s), images %s%s%s (%s)", IMU_TOPIC.c_str(), imu_reliable ? "reliable" : "best effort",
+              IMAGE0_TOPIC.c_str(), STEREO ? ", " : "", STEREO ? IMAGE1_TOPIC.c_str() : "",
+              image_reliable ? "reliable" : "best effort");
++    ROS_INFO("max_image_queue %zu%s, publish_tf %s, publish_path %s", max_image_queue,
++             max_image_queue ? "" : " (no limit)", PUBLISH_TF ? "true" : "false", PUBLISH_PATH ? "true" : "false");
+ 
+     //同步处理
+     //Synchronization
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.cpp b/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.cpp
+index 7d2f9ac..c9df362 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.cpp
++++ b/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.cpp
+@@ -26,6 +26,8 @@ rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_extrinsic;
+ rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_image_track;
+ rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_let_feature; // letvins_ros2.patch
+ std::shared_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster; // ROS 1: a static tf::TransformBroadcaster in pubTF
++bool PUBLISH_TF = true;   // letvins_jetson.patch: params publish_tf, publish_path of let_vins_node
++bool PUBLISH_PATH = true;
+ 
+ CameraPoseVisualization cameraposevisual(1, 0, 0, 1);
+ static double sum_of_path = 0;
+@@ -167,10 +169,13 @@ void pubOdometry(const Estimator &estimator, const std_msgs::msg::Header &header
+         pose_stamped.header = header;
+         pose_stamped.header.frame_id = "world";
+         pose_stamped.pose = odometry.pose.pose;
+-        path.header = header;
+-        path.header.frame_id = "world";
+-        path.poses.push_back(pose_stamped);
+-        pub_path->publish(path);
++        if (PUBLISH_PATH) // letvins_jetson.patch: the whole path at each pose, a message that grows all flight
++        {
++            path.header = header;
++            path.header.frame_id = "world";
++            path.poses.push_back(pose_stamped);
++            pub_path->publish(path);
++        }
+ 
+         // write result to file
+         // ofstream foutC(VINS_RESULT_PATH, ios::app);
+@@ -191,12 +196,14 @@ void pubOdometry(const Estimator &estimator, const std_msgs::msg::Header &header
+         // foutC.close();
+ 
+         // write result to file: TUM (timestamp tx ty tz qx qy qz qw), as the SuperVINS port; upstream wrote CSV
+-        ofstream foutC(VINS_RESULT_PATH, ios::app);
+-        if (!foutC.is_open())
++        ofstream foutC;
++        if (!VINS_RESULT_PATH.empty()) // letvins_jetson.patch: output_path "": no file
++            foutC.open(VINS_RESULT_PATH, ios::app);
++        if (!VINS_RESULT_PATH.empty() && !foutC.is_open())
+         {
+             ROS_ERROR_STREAM("Cannot open VINS_RESULT_PATH for writing: " << VINS_RESULT_PATH);
+         }
+-        else
++        else if (foutC.is_open())
+         {
+             foutC.setf(ios::fixed, ios::floatfield);
+             foutC << toSec(header.stamp) << " ";
+@@ -341,7 +348,7 @@ void pubPointCloud(const Estimator &estimator, const std_msgs::msg::Header &head
+ 
+ void pubTF(const Estimator &estimator, const std_msgs::msg::Header &header)
+ {
+-    if (estimator.solver_flag != Estimator::SolverFlag::NON_LINEAR)
++    if (estimator.solver_flag != Estimator::SolverFlag::NON_LINEAR || !PUBLISH_TF)
+         return;
+     // ROS 2: geometry_msgs TransformStamped through tf2_ros (ROS 1: tf::StampedTransform)
+     // body frame
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.h b/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.h
+index 9728c8d..35ad36b 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.h
+@@ -34,6 +34,8 @@
+ 
+ // ROS 2: the ROS 1 file declared more publishers here (pub_pose, pub_cloud, ...) that nothing defined or used
+ extern nav_msgs::msg::Path path;
++// letvins_jetson.patch: false = no world -> body -> camera on /tf (the drone's tree is published elsewhere), no ~/path
++extern bool PUBLISH_TF, PUBLISH_PATH;
+ extern int IMAGE_ROW, IMAGE_COL;
+ 
+ // The publishers (topics ~/odometry, ~/image_track, ... in the node's namespace, as ROS 1's private ones) and

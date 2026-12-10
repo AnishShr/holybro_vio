@@ -4,10 +4,10 @@
   <name>holybro_vio</name>
   <version>0.1.0</version>
   <description>
-    OpenVINS live on the Holybro PX4 Vision's companion computer (UP Core, ROS 2 Humble, CPU only) with its front
-    RealSense D435i: the camera driver, OpenVINS (config written from the camera's calibration at each start), the
-    VIO camera pose with a status line, and a bag of the poses (optionally of the input too); replays of recorded
-    runs through OpenVINS; the UM982 RTK GNSS on USB as gps_msgs/GPSFix.
+    OpenVINS or LET-VINS live on a drone's companion computer (branch jetson_x650: the Holybro X650's Jetson Orin
+    Nano, ROS 2 Humble) with a RealSense D435i: the camera driver, the estimator (config written from the camera's
+    calibration at each start), the VIO camera pose with a status line, and a bag of the poses (optionally of the
+    input too); replays of recorded runs through either estimator; the UM982 RTK GNSS on USB as gps_msgs/GPSFix.
   </description>
   <maintainer email="todo@todo.todo">holybro_vio</maintainer>
   <license>GPL-3.0-only</license>
@@ -25,6 +25,8 @@
   <exec_depend>gps_msgs</exec_depend>
   <exec_depend>realsense2_camera</exec_depend>
   <exec_depend>ov_msckf</exec_depend>
+  <!-- let_vins (vio:=letvins) is not a dependency here: it needs ONNX Runtime, so a workspace without it still builds
+       the OpenVINS part. setup.yaml's colcon.packages_up_to builds it. -->
   <exec_depend>ros2bag</exec_depend>
   <exec_depend>rosbag2_py</exec_depend>
   <exec_depend>python3-numpy</exec_depend>

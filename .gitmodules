@@ -2,3 +2,14 @@
 	path = ros2_ws/src/open_vins
 	url = https://github.com/rpng/open_vins.git
 	ignore = dirty
+[submodule "ros2_ws/src/LET-NET2"]
+	path = ros2_ws/src/LET-NET2
+	url = https://github.com/linyicheng1/LET-NET2.git
+	ignore = dirty
+[submodule "ros2_ws/src/px4_msgs"]
+	path = ros2_ws/src/px4_msgs
+	url = https://github.com/PX4/px4_msgs.git
+	branch = release/1.17
+[submodule "ros2_ws/src/Micro-XRCE-DDS-Agent"]
+	path = third_party/Micro-XRCE-DDS-Agent
+	url = https://github.com/eProsima/Micro-XRCE-DDS-Agent.git

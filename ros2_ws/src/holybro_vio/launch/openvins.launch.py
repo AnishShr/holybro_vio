@@ -1,5 +1,5 @@
 """OpenVINS v2.7 (MSCKF, CPU only) live on the drone's D435i, with the camera already running (realsense.launch.py;
-holybro_vio.launch.py starts both). On the companion:
+holybro_vio.launch.py starts both). letvins.launch.py is the same with LET-VINS. On the Jetson:
 
   ros2 launch holybro_vio openvins.launch.py                    # + a bag of the VIO poses in <data_dir>/<run>/bag
   ros2 launch holybro_vio openvins.launch.py record:=all        # the bag also holds the input: images, IMU, ...
@@ -40,57 +40,16 @@ import os
 import sys
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, LogInfo, OpaqueFunction
-from launch.substitutions import LaunchConfiguration
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import holybro_vio_common as common  # noqa: E402 (this folder's)
 
-ARGS = [
-    ("config", "holybro_vio.yaml", "the settings: a file name in holybro_vio's config folder, or a path"),
-    ("run", "", "the run's name (its folder); empty: the start time, e.g. 2026-12-01_14-05-09"),
-    ("record", "poses", "poses: a bag of the VIO poses in <files.data_dir>/<run>/bag | all: also the input (images, "
-                        "camera_info, IMU) | none: no bag, nothing kept"),
-    ("ground_truth", "none", "none | mocap: the mocap's camera pose (ground_truth in the YAML), started at the VIO's "
-                             "first pose, on ground_truth.topic and in the bag"),
-    ("gnss", "false", "true: the bag also records gnss.topic, the UM982's GPSFix (gnss.launch.py runs the receiver; "
-                      "holybro_vio.launch.py gnss:=true starts it)"),
-]
-RECORD = ("poses", "all", "none")
-
 
 def setup(context):
-    path, cfg = common.load(context)
-    record = common.choice(context, "record", RECORD)
-    ground_truth = common.choice(context, "ground_truth", common.GROUND_TRUTH)
-    gnss = common.flag(context, "gnss")
-    if ground_truth == "mocap":
-        common.installed("gt_pose.py")  # before the run's folder is made
-    keep = record != "none"
-    run_dir, bag_dir = common.run_folder(context, cfg, path, keep, common.start_time())
-    actions = common.dds(cfg, "openvins") + [LogInfo(msg="[openvins] run %s, record %s, camera %s (%s), ground truth "
-                                                         "%s, gnss %s" % (run_dir, record, common.camera_prefix(cfg),
-                                                                          cfg["openvins"]["camera"], ground_truth,
-                                                                          "recorded (%s)" % cfg["gnss"]["topic"]
-                                                                          if gnss and keep else "not recorded"))]
-    actions.append(common.openvins(cfg, run_dir, "live"))
-    actions.append(common.vio_pose(cfg, run_dir, False, ground_truth))
-    if ground_truth == "mocap":
-        actions.append(common.gt_pose(cfg, sim_time=False))
-        if cfg["dds"]["localhost_only"]:
-            actions.append(LogInfo(msg="[openvins] dds.localhost_only is true: %s must be published on this computer; "
-                                       "from a mocap client on another computer it needs localhost_only false"
-                                       % cfg["ground_truth"]["mocap_topic"]))
-    if keep:
-        topics = [cfg["pose"]["topic"]] + common.POSE_TOPICS + common.gt_topics(cfg, ground_truth, record == "all")
-        if record == "all":
-            topics += common.input_topics(cfg)
-        if gnss:
-            topics.append(cfg["gnss"]["topic"])
-        actions.append(common.bag_record(cfg, bag_dir, topics))
-    return actions
+    return common.live_run(context, "openvins")
 
 
 def generate_launch_description():
-    return LaunchDescription([DeclareLaunchArgument(n, default_value=d, description=t) for n, d, t in ARGS]
+    return LaunchDescription([DeclareLaunchArgument(n, default_value=d, description=t) for n, d, t in common.LIVE_ARGS]
                              + [OpaqueFunction(function=setup)])
