@@ -23,8 +23,9 @@ What runs:
   vio_pose                      as live; its clock is /clock (the bag's time): its delay is in the bag's time
                                 (real delay x rate), its Hz per second of the bag's time (15 if OpenVINS keeps up)
   pose_view                     view:=true (the default): scripts/pose_view.py, a window with the camera path as it is
-                                estimated (top view, height; the GT's too with ground_truth:=mocap), redrawn every
-                                replay.view_period s. Without a display it says so and ends; closing it ends only it
+                                estimated, seen from above (the GT's too with ground_truth:=mocap; both from zero
+                                position and heading), redrawn every view.period s. Without a display it says so and
+                                ends; closing it ends only it
   gt_pose                       with ground_truth:=mocap: as live, from the recorded run's mocap topic (played with
                                 the camera's), placed on the replay's first VIO pose. The run must have been
                                 recorded with ground_truth:=mocap and record:=all (only that keeps the mocap's pose)
@@ -140,7 +141,8 @@ def setup(context):
             arguments=["--topic", cfg["pose"]["topic"],
                        "--gt-topic", cfg["ground_truth"]["topic"] if ground_truth == "mocap" else "none",
                        "--label", common.LABEL[vio], "--title", os.path.basename(run_dir),
-                       "--period", str(replay["view_period"])],
+                       "--period", str(cfg["view"]["period"]),
+                       "--gnss-status"] + [str(s) for s in cfg["view"]["gnss_status"]],
             output="screen", emulate_tty=True))
     if ground_truth == "mocap":
         actions.append(common.gt_pose(cfg, sim_time=True))

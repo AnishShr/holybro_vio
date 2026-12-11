@@ -14,6 +14,7 @@ repository's copy) its domain and the mocap topic its gt_pose / vio_pose subscri
   same unset + export there (the launch prints it; README "DDS").
 """
 import os
+import re
 
 import yaml
 from launch import LaunchDescription
@@ -46,7 +47,7 @@ def settings(config):
     if not os.path.isfile(profile):
         raise RuntimeError("%s: dds_profile %s not found" % (config, profile))
     with open(profile) as f:
-        if "SET-ME" in f.read():
+        if re.search(r"<address>\s*SET-ME\s*</address>", f.read()):  # the element: its comment says SET-ME too
             raise RuntimeError("%s: put the Jetson's address in place of SET-ME in its initialPeersList" % profile)
     with open(os.path.join(REPO, cfg["vio_config"])) as f:
         vio = yaml.safe_load(f)

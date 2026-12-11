@@ -111,7 +111,14 @@ replay:
                            # must be discovered first, or its first messages are lost)
   end_wait: 3.0            # [s] after the bag has played, before the launch ends (the estimator finishes what it holds)
   clock: 100               # [Hz] /clock from the bag player: the bag's time, for vio_pose's delay and status period
-  view_period: 0.2         # [s] view:=true: how often pose_view.py's window (the camera path) is redrawn
+
+# The pose window (scripts/pose_view.py): the VIO camera path seen from above, with a GT, both from zero position and
+# heading at the start. Opened by replay.launch.py (view:=true) and, for a live run, on the laptop by
+# tools/view_laptop.launch.py
+view:
+  period: 0.2              # [s] redraw
+  gnss_status: [19]        # a GNSS GT (gps_msgs/GPSFix, e.g. /gps/fix): the fixes used, by status.status: 19 RTK
+                           # fixed (as README "RTK GNSS" compares), 20 RTK float, 18 DGNSS, 0 single (~1-2 m)
 
 # ground_truth:=mocap (openvins.launch.py, holybro_vio.launch.py, replay.launch.py): scripts/gt_pose.py turns the
 # mocap's pose of the drone into the camera's pose (the same frame as pose.topic) and places it on the VIO's first

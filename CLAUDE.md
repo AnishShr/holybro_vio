@@ -82,9 +82,15 @@ need changes later anyway).
   `~/holybro_vio`; Docker's bridge network (replays stay off the drone's domain); `--rm --user`; the host's
   /etc/passwd and /etc/group mounted read only (the uid and the GPU devices' groups have names). Extra shells:
   `docker exec --user` (exec ignores run's --user; a root shell makes git refuse the repository).
-- **The replay's window** (`scripts/pose_view.py`, `replay.launch.py view:=true` by default; the user asked for a
-  live pose view, not rviz): top view + height of the VIO camera path (and the GT's), matplotlib TkAgg, redrawn every
-  `replay.view_period`; no display = one line and it ends. Also runs alone on the laptop (Jazzy).
+- **The pose window** (`scripts/pose_view.py`; the user asked for a live pose view, not rviz, and top view only, no
+  z): the VIO camera path (and the GT's) seen from above, planar status line, matplotlib TkAgg, best-effort
+  subscriptions. The user's rule: VIO and GT both start at zero position and zero heading and each evolves on its
+  own; no alignment or fit between them. VIO zero = its first received pose (camera optical z flattened = x); GT zero
+  = its first sample at or after that (Odometry: its own pose; GPSFix: first fix with status in `view.gnss_status`
+  and a finite `track`, ENU yaw = 90° - track). Replays: `replay.launch.py view:=true` (default); live runs (started
+  on the Jetson over ssh): on the laptop, `tools/view_laptop.launch.py` (+ `view_laptop.yaml`, gt_topic default
+  `/gps/fix`, `gt_topic:=` overrides; the drone's domain + fastdds_laptop.xml for its process, like mocap_laptop).
+  Settings in holybro_vio.yaml `view:` (period, gnss_status); no display = one line and it ends.
 
 ## Layout
 
@@ -95,10 +101,10 @@ need changes later anyway).
 - `ros2_ws/src/px4_offboard_tests`: the offboard tests.
 - `setup.yaml` + `setup_workspace.py`: `sources | sync | check | onnxruntime | agent | build`, `--dry-run`.
 - `tools/`: laptop-side, not part of the package (Jazzy): `mocap_laptop.launch.py` + `mocap_laptop.yaml` (the mocap
-  client); `plot_vio_gt.py <run> <out.png>`, the top view of the VIO and GT camera paths, legend GT / OpenVINS or
-  LET-VINS (told by the IMU pose topic in the bag), and above it (the user asked for these): RMSE, max error (as
-  anchored, GT at VIO stamp + offset), GT - VIO time offset (speed correlation), the estimator's mean rate. Nothing
-  else.
+  client); `view_laptop.launch.py` + `view_laptop.yaml` (the live pose window); `plot_vio_gt.py <run> <out.png>`, the
+  top view of the VIO and GT camera paths, legend GT / OpenVINS or LET-VINS (told by the IMU pose topic in the bag),
+  and above it (the user asked for these): RMSE, max error (as anchored, GT at VIO stamp + offset), GT - VIO time
+  offset (speed correlation), the estimator's mean rate. Nothing else.
 - `docker/`: the x86 Humble image.
 - `data/` (runs and bags) is not in git.
 
