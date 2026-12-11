@@ -27,7 +27,7 @@ detector: "gftt"
 #optimization parameters
 # 1 = the back end in its own thread, on every second frame (VINS-Fusion's and LET-NET2's default), so ~7.5 poses per
 # second from a 15 Hz camera; 0 = every frame, in the image thread (needs front + back end in one frame time)
-multiple_thread: 1
+multiple_thread: 0
 max_solver_time: 0.04   # [s] per solve (real time)
 max_num_iterations: 8   # solver iterations per frame
 keyframe_parallax: 10.0 # keyframe selection threshold [px]
