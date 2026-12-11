@@ -6,8 +6,7 @@ both). The same arguments, outputs and bag as openvins.launch.py, with LET-VINS 
   ros2 launch holybro_vio letvins.launch.py record:=all        # the bag also holds the input: images, IMU, ...
   ros2 launch holybro_vio letvins.launch.py record:=none       # no bag, nothing kept
   ros2 launch holybro_vio letvins.launch.py run:=hover_lv_1 config:=other.yaml
-  ros2 launch holybro_vio letvins.launch.py ground_truth:=mocap  # + the mocap's camera pose, also in the bag
-  ros2 launch holybro_vio letvins.launch.py gnss:=true         # the bag also records the UM982's /gps/fix
+  ros2 launch holybro_vio letvins.launch.py gnss:=true         # the bag also records the GNSS, gnss.topic
 
 To run LET-VINS again on a recorded run (record:=all) instead of the camera: replay.launch.py vio:=letvins.
 
@@ -23,10 +22,10 @@ What runs:
                       frame: ~7.5 poses per second from the 15 Hz camera
   vio_pose            the camera's pose from LET-VINS's IMU pose (/let_vins_estimator/odometry, frame "world") on
                       pose.topic in "global", /tf global -> camera_link, and the status line, as with OpenVINS (no
-                      covariance: std "-"). With ground_truth:=mocap only while the mocap is there
-  gt_pose             with ground_truth:=mocap, as with OpenVINS
-  bag_record          unless record:=none: pose.topic, /tf, /tf_static, /let_vins_estimator/odometry (+ the input with
-                      record:=all, the GT, gnss.topic), as with OpenVINS
+                      covariance: std "-")
+  px4_gt              the GT (PX4's local position), always, as with OpenVINS
+  bag_record          unless record:=none: pose.topic, /tf, /tf_static, /let_vins_estimator/odometry, the GTs' sources
+                      (+ the input with record:=all, gnss.topic), as with OpenVINS
 Topics: pose.topic (the left infrared camera's pose in "global"), /tf (global -> camera_link),
 /let_vins_estimator/odometry (VINS-Fusion's IMU pose and velocity), /let_vins_estimator/imu_propagate (at the IMU's
 rate), point clouds and markers. LET-VINS's own /tf (world -> body -> camera) is off (letvins.publish_tf): one tree.

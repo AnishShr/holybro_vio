@@ -3,11 +3,11 @@
 Branch `jetson_x650` of holybro_vio: VIO and PX4 offboard tests on board the **Holybro X650 with the Pixhawk Jetson
 Baseboard** (Pixhawk 6X + Jetson Orin Nano, joined by the baseboard's Ethernet switch) and a front RealSense D435i.
 The Jetson runs the camera driver, the VIO (OpenVINS on the CPU or LET-VINS with LET-NET2 on the GPU, `vio:=`), the
-VIO camera pose with a status line, optionally the mocap's camera pose as ground truth (`ground_truth:=mocap`), a
-UM982 RTK GNSS (`gnss:=true`), a bag of the poses (of the input too with `record:=all`), PX4's uXRCE-DDS agent and
-the offboard tests. `replay.launch.py` runs either estimator again on a recorded run. User docs: `README.md` (the
-only one). The user (2026-12-10): this branch is for the X650 + Jetson Orin Nano only: no other drone or
-companion in its files.
+VIO camera pose with a status line, the GT (always PX4's local position live), a GNSS on one topic (`gnss:=true`,
+recorded only), a bag of the poses and the GTs' sources (of the input too with `record:=all`), PX4's uXRCE-DDS agent
+and the offboard tests. `replay.launch.py` runs either estimator again on a recorded run, with the GT from the bag
+(PX4's or the mocap's, any topic of that type). User docs: `README.md` (the only one). The user (2026-12-10): this
+branch is for the X650 + Jetson Orin Nano only: no other drone or companion in its files.
 
 ## Status (2026-12-10)
 
@@ -62,17 +62,40 @@ need changes later anyway).
   open-field heights; `hover_thrust: SET-ME` in the rate configs makes the rate tools refuse until the X650's is
   measured (README "Hover thrust"). Its long design notes stay in the source package's CLAUDE.md. Needs
   `ROS_DOMAIN_ID=10` in the shell.
-- **Mocap GT** (`ground_truth:=mocap`): rigid body `holybro_x650` (to be created in Motive with `camera_link`'s axes;
+- **Mocap** (replays only, `ground_truth:=mocap`; live runs just record `ground_truth.mocap_topic` when it comes):
+  rigid body `holybro_x650` (to be created in Motive with `camera_link`'s axes;
   `rigid_body` in tools/mocap_laptop.yaml, `ground_truth.mocap_topic` in holybro_vio.yaml). The laptop's client
   (vrpn_mocap, update_freq 1000) publishes raw under `/vrpn_mocap_raw/` on the laptop only, and `topic_tools throttle`
   forwards the drone's body at <= 60 Hz: a client publishing 240 Hz straight over a congested Wi-Fi blocks and stamps
   late. Clocks: chrony, the Jetson following the laptop.
-- **RTK GNSS** (`gnss.launch.py`, `scripts/gnss_fix.py`, written, not run): a UM982 on the Jetson's USB
-  (`gnss.port` a `/dev/serial/by-id` path; the node refuses a port another process holds and writes nothing before
-  the receiver's own sentences came). One GPSFix per GGA epoch; the dual-antenna heading in `track` (+
-  `heading_offset`, NaN unless the epoch's UNIHEADINGA type is in `heading_types`), paired by epoch; uncertainty from
-  GST; header.stamp = arrival, `time` = GNSS UTC. RTCM: UDP `gnss.rtcm_udp_port` → the receiver (QGC "Forward
-  corrections over UDP" to the Jetson). PX4 doesn't get this GNSS.
+- **GT** (the user, 2026-12-11: "GT should always come from [VehicleLocalPosition] in live tests. In bag replays,
+  there should be a way to replace the GT topic - either px4_msgs vehiclelocalposition or mocap"). Live: no
+  `ground_truth:=` arg; `live_run` always starts `scripts/px4_gt.py` (refuses without px4_msgs, before the run folder)
+  and the bag always records the GTs' sources raw: `px4_gt.source` (`/fmu/out/vehicle_local_position_v1`, 220 B) and
+  `ground_truth.mocap_topic` (only there while the laptop's client runs). px4_gt: → nav_msgs/Odometry on
+  `px4_gt.topic` (`/holybro_vio/px4_pose`): ENU (x = PX4's y, y = x, z = -z), yaw-only orientation (90° - heading),
+  covariance from eph/epv/heading_var, only with xy_valid. Stamp = `timestamp_sample`: PX4's DDS client adds the
+  agent time offset to `timestamp`/`timestamp_sample` with `UXRCE_DDS_SYNCT` 1 (default; Tools/msg/templates/ucdr),
+  so it is the Jetson's clock; > 1 s off the node's clock → arrival time (replays: use_sim_time, the bag's clock).
+  The laptop window draws only the Odometry (no px4_msgs there). Replays: `ground_truth:=px4` (default) | `mocap` |
+  `none`, `gt_topic:=` overrides the source topic; the launch checks the bag's metadata type
+  (`common.GT_TYPE`: px4_msgs/msg/VehicleLocalPosition, geometry_msgs/msg/PoseStamped) and lists matching topics.
+  The player remaps the source to `replay.gt_play_topic` (`/holybro_vio/replay/gt_source`; replay_play.py `--remap`,
+  its clash check uses the remapped names) so a live agent/mocap client can't mix in; px4_gt.py or gt_pose.py run on
+  it; vio_pose's mocap gating only with mocap. GT quality = EKF2's: the kit's GPS has no RTK, heading from the
+  magnetometer unless `EKF2_GPS_CTRL` bit 3 (dual antenna); indoors no GT live. plot_vio_gt.py and view.rviz draw
+  only the mocap GT (`ground_truth.topic`, mocap replays).
+- **GNSS** (`gnss.launch.py`, written, not run on hardware; the user: "the gnss topic can come from anywhere"): one
+  topic, `gnss.topic` (`/holybro_vio/gnss_fix`, gps_msgs/GPSFix, `track` = the drone's heading), which the bag
+  records (`gnss:=true`). Not a GT and not drawn (the window's GNSS mode was removed when the GT became PX4's).
+  `gnss.source`: `um982` → `scripts/gnss_fix.py` reads a UM982 on the Jetson's USB (`um982:` section: port a
+  `/dev/serial/by-id` path, refuses a port another process holds, writes nothing before the receiver's own sentences
+  came; one GPSFix per GGA epoch, the dual-antenna heading in `track` +
+  `heading_offset`, NaN unless the UNIHEADINGA type is in `heading_types`; uncertainty from GST; stamp = arrival,
+  `time` = GNSS UTC; RTCM from UDP `rtcm_udp_port`); an absolute topic → `scripts/gnss_relay.py` republishes it
+  by its type (GPSFix as is; NavSatFix: no heading; px4_msgs SensorGps: fix_type 2,3→0, 4→18, 5→20, 6→19, heading
+  → track, stamp `timestamp` as px4_gt's). px4_msgs is not an exec_depend (colcon would need it built first: it
+  sources exec_depends' package.sh); px4_offboard_tests builds it.
 - **Docker** (the user: a Dockerfile so the image can be built elsewhere): `docker/Dockerfile` +
   `docker/compose.yaml` (README "Docker"), x86-64 + NVIDIA only. Derived from vio_humble's (base, CUDA 12.8 runtime,
   cuDNN 9, ORT 1.22.0 x64 GPU at /opt/onnxruntime) without its SuperVINS parts; the apt layer installs setup.yaml's
@@ -86,11 +109,13 @@ need changes later anyway).
   z): the VIO camera path (and the GT's) seen from above, planar status line, matplotlib TkAgg, best-effort
   subscriptions. The user's rule: VIO and GT both start at zero position and zero heading and each evolves on its
   own; no alignment or fit between them. VIO zero = its first received pose (camera optical z flattened = x); GT zero
-  = its first sample at or after that (Odometry: its own pose; GPSFix: first fix with status in `view.gnss_status`
-  and a finite `track`, ENU yaw = 90° - track). Replays: `replay.launch.py view:=true` (default); live runs (started
-  on the Jetson over ssh): on the laptop, `tools/view_laptop.launch.py` (+ `view_laptop.yaml`, gt_topic default
-  `/gps/fix`, `gt_topic:=` overrides; the drone's domain + fastdds_laptop.xml for its process, like mocap_laptop).
-  Settings in holybro_vio.yaml `view:` (period, gnss_status); no display = one line and it ends.
+  = its first sample at or after that (`--gt px4`: Odometry, yaw of its x axis; `mocap`: Odometry, camera optical z),
+  on `--gt-topic`. Replays: `replay.launch.py view:=true` (default; `common.gt_view`); live runs (started on the
+  Jetson over ssh): on the laptop, `tools/view_laptop.launch.py` (+ `view_laptop.yaml`; always `--gt px4` on
+  `px4_gt.topic`; the drone's domain + fastdds_laptop.xml for its process, like mocap_laptop). Settings in
+  holybro_vio.yaml `view:` (period); no display = one line and it ends.
+  Ctrl-C in a terminal reaches it twice (terminal + launch): `stop()` ignores SIGINT first, or the second interrupts
+  destroy_node with a traceback.
 
 ## Layout
 
@@ -129,14 +154,14 @@ need changes later anyway).
   rviz (`config/view.rviz`) or a plotter reading the bag.
 - Measure the Jetson's load (`top`, `tegrastats`) before raising rates or feature counts; keep per-image work in
   Python out of the loop (vio_pose.py handles poses only).
-- Ground truth (`ground_truth:=mocap`, scripts/gt_pose.py): the VIO runs regardless, but vio_pose.py publishes the
-  camera pose (+ its /tf) only while the mocap is there (newest at most `ground_truth.max_age` old, the whole run; the
-  user: "camera poses should not be published unless GT mocap is there"); the estimator's IMU pose isn't held. The
-  mocap's rigid-body pose is turned into the camera's pose and placed on the VIO's first camera pose, full pose (the
-  user: GT and VIO start from the same pose, then each moves from there). It stays in `global` (z up), on its own
-  topic, not on /tf. The camera's place on the rigid body is static YAML (`ground_truth: frame, xyz, rpy`), not
-  measured. The bag records the GT (at most `max_rate`, 60 Hz; the user wants light bags); the raw mocap only with
-  `record:=all`, which replays need to re-anchor it.
+- Mocap GT (replays with `ground_truth:=mocap`, scripts/gt_pose.py): the VIO runs regardless, but vio_pose.py
+  publishes the camera pose (+ its /tf) only while the mocap is there (newest at most `ground_truth.max_age` old,
+  the whole replay; the user, earlier: "camera poses should not be published unless GT mocap is there"); the
+  estimator's IMU pose isn't held. The mocap's rigid-body pose is turned into the camera's pose and placed on the
+  VIO's first camera pose, full pose (GT and VIO start from the same pose, then each moves from there). It stays in
+  `global` (z up), on its own topic, not on /tf. The camera's place on the rigid body is static YAML
+  (`ground_truth: frame, xyz, rpy`), not measured. Live bags hold the raw mocap (light: 84 B at <= 60 Hz; the user
+  wants light bags); the replay's bag the GT camera pose (at most `max_rate`).
 - IMU noise: x10 OpenVINS's densities (kalibr_imu_chain.yaml; LET-VINS the same x sqrt(200)) for the propellers'
   vibration: with the stock values the filter rejects the camera's features and drifts on the IMU. The X650's
   vibration is unmeasured: replay a flight before changing it.

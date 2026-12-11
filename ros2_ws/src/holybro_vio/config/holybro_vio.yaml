@@ -10,8 +10,9 @@
 dds:
   domain_id: 10            # the drone's domain: PX4's (UXRCE_DDS_DOM_ID 10, README "PX4") and the offboard tests'
                            # (px4_offboard_tests configs)
-  localhost_only: false    # false: the laptop can see the topics and send the mocap (ground_truth:=mocap); subscribe
-                           # to poses only there (pose.topic), never images. true: nothing of this leaves the Jetson
+  localhost_only: false    # false: the laptop can see the topics and send the mocap (recorded for replays); subscribe
+                           # to poses only there (pose.topic, px4_gt.topic), never images. true: nothing of this
+                           # leaves the Jetson
 
 # realsense.launch.py: realsense2_camera_node, with these parameters (as d435i_bringup's infra_imu.yaml)
 camera:
@@ -97,43 +98,48 @@ files:
   tmp_dir: /tmp/holybro_vio
 
 # The run's bag, <data_dir>/<run>/bag. record:=poses (the default): pose.topic, /tf, /tf_static, the estimator's IMU
-# pose (/ov_msckf/poseimu or /let_vins_estimator/odometry) (~20 KB/s). record:=all also the input (images,
-# camera_info, IMU), to replay estimators: ~7 MB/s at 640x360x15 stereo (the Jetson's NVMe or SD card)
+# pose (/ov_msckf/poseimu or /let_vins_estimator/odometry) (~20 KB/s), and the GTs' sources as received:
+# px4_gt.source (PX4's local position) and ground_truth.mocap_topic (while the laptop's mocap client publishes it).
+# record:=all also the input (images, camera_info, IMU), to replay estimators: ~7 MB/s at 640x360x15 stereo (the
+# Jetson's NVMe or SD card)
 record:
   storage: sqlite3         # sqlite3 (Humble's default) | mcap (needs ros-humble-rosbag2-storage-mcap)
   max_cache_size: 262144   # [bytes] held in memory before writing (Humble's default, 100 MB, would keep a poses-only
                            # bag in memory for the whole run, lost if the power goes before Ctrl-C). 256 KB: ~10 s of
                            # poses, ~40 ms of record:=all
 
-# replay.launch.py: OpenVINS or LET-VINS (vio:=) again on a recorded run (record:=all) instead of the camera
+# replay.launch.py: OpenVINS or LET-VINS (vio:=) again on a recorded run (record:=all) instead of the camera, with a
+# GT from the bag (ground_truth:=px4 | mocap | none, gt_topic:=)
 replay:
   start_delay: 1.0         # [s] once the estimator subscribes, before the bag's first message (the player's publishers
                            # must be discovered first, or its first messages are lost)
   end_wait: 3.0            # [s] after the bag has played, before the launch ends (the estimator finishes what it holds)
   clock: 100               # [Hz] /clock from the bag player: the bag's time, for vio_pose's delay and status period
+  gt_play_topic: /holybro_vio/replay/gt_source  # the bag's GT topic (gt_topic:=) is played under this name, so it
+                                                # never mixes with a live one (PX4's agent, a mocap client running
+                                                # while the Jetson replays)
 
-# The pose window (scripts/pose_view.py): the VIO camera path seen from above, with a GT, both from zero position and
-# heading at the start. Opened by replay.launch.py (view:=true) and, for a live run, on the laptop by
-# tools/view_laptop.launch.py
+# The pose window (scripts/pose_view.py): the VIO camera path seen from above, with the GT (live: PX4's local position,
+# px4_gt.topic; replays: that or the mocap's, ground_truth.topic), both from zero position and heading at the start.
+# Opened by replay.launch.py (view:=true) and, for a live run, on the laptop by tools/view_laptop.launch.py
 view:
   period: 0.2              # [s] redraw
-  gnss_status: [19]        # a GNSS GT (gps_msgs/GPSFix, e.g. /gps/fix): the fixes used, by status.status: 19 RTK
-                           # fixed (as README "RTK GNSS" compares), 20 RTK float, 18 DGNSS, 0 single (~1-2 m)
 
-# ground_truth:=mocap (openvins.launch.py, holybro_vio.launch.py, replay.launch.py): scripts/gt_pose.py turns the
-# mocap's pose of the drone into the camera's pose (the same frame as pose.topic) and places it on the VIO's first
-# camera pose: both start at the same pose, in "global", and each moves from there. Its stamps are the mocap message's
-# (the clock of the computer running the mocap client). The bag gets topic; with record:=all also mocap_topic (a
-# replay with ground_truth:=mocap places it again)
+# The mocap's GT, for replays (replay.launch.py ground_truth:=mocap; live runs take PX4's, px4_gt): a live run's bag
+# records mocap_topic as received, while the laptop's mocap client publishes it (the lab). In the replay,
+# scripts/gt_pose.py turns that pose of the drone into the camera's pose (the same frame as pose.topic) and places it
+# on the replay's first VIO camera pose: both start at the same pose, in "global", and each moves from there. Its
+# stamps are the mocap message's (the clock of the computer running the mocap client)
 ground_truth:
-  topic: /holybro_vio/gt_camera_pose      # nav_msgs/Odometry, as pose.topic (covariance zeros)
+  topic: /holybro_vio/gt_camera_pose      # nav_msgs/Odometry, as pose.topic (covariance zeros): the replay's GT
   mocap_topic: /vrpn_mocap/holybro_x650/pose  # geometry_msgs/PoseStamped of the drone's rigid body (vrpn_mocap; the
-                                          # rigid body holybro_x650 in Motive, tools/mocap_laptop.yaml rigid_body). It
-                                          # must reach this computer's domain: from a mocap client on another computer
-                                          # (the laptop) only with dds.localhost_only false
-  max_rate: 60                            # [Hz] topic at most this often (the mocap runs at ~240 Hz; the laptop's
-                                          # tools/mocap_laptop.launch.py sends it at <= 60): 740 bytes each, so
-                                          # ~45 KB/s in the bag at 60 Hz (the VIO's poses: ~18)
+                                          # rigid body holybro_x650 in Motive, tools/mocap_laptop.yaml rigid_body):
+                                          # recorded live, replay.launch.py's default gt_topic with ground_truth:=mocap.
+                                          # From the laptop's mocap client it reaches the Jetson's bag only with
+                                          # dds.localhost_only false
+  max_rate: 60                            # [Hz] topic at most this often (the laptop's tools/mocap_laptop.launch.py
+                                          # sends mocap_topic at <= 60): 740 bytes each, so ~45 KB/s in the replay's
+                                          # bag at 60 Hz (the VIO's poses: ~18)
   # Where the camera sits on the rigid body: the pose of frame (in the driver's /tf_static tree) in the rigid body's
   # frame. Not measured: create the rigid body with camera_link's axes (x forward, z up). A wrong rotation turns the
   # whole GT path (gt_pose's tilt check at the start shows roll and pitch errors); a wrong xyz moves the GT by about
@@ -141,19 +147,52 @@ ground_truth:
   frame: camera_link
   xyz: [0.0, 0.0, 0.0]                    # [m]
   rpy: [0.0, 0.0, 0.0]                    # [deg] roll, pitch, yaw: R = Rz(yaw) Ry(pitch) Rx(roll)
-  max_age: 0.5                            # [s] the mocap is "there" while its newest pose is at most this old:
-                                          # vio_pose.py publishes the camera pose only then (no GT, no camera pose),
-                                          # and gt_pose.py anchors on the VIO's first pose only then
+  max_age: 0.5                            # [s] the mocap is "there" while its newest pose is at most this old: in a
+                                          # replay with ground_truth:=mocap, vio_pose.py publishes the camera pose only
+                                          # then (no GT, no camera pose), and gt_pose.py anchors on the VIO's first
+                                          # pose only then
 
-# gnss.launch.py (holybro_vio.launch.py gnss:=true): scripts/gnss_fix.py reads the UM982 (dual antenna) on the
-# Jetson's USB and publishes gps_msgs/GPSFix on topic, one per GGA epoch: ANT1's position (RTK when the receiver gets
-# corrections: status.status 19 RTK fixed, 20 RTK float), its uncertainty (GST) and, in track, the drone's heading from
-# the two antennas (deg from true north, clockwise; NOT the course over ground), NaN when that epoch's heading isn't
-# fixed. header.stamp = when the fix arrived on the Jetson, time = the fix's UTC time. openvins.launch.py gnss:=true
-# records topic in the run's bag (~8 KB/s at 20 Hz). README "RTK GNSS"
+# The GT of every live run (openvins.launch.py, letvins.launch.py, holybro_vio.launch.py), and of replays with
+# ground_truth:=px4 (the default): scripts/px4_gt.py republishes PX4's local position (EKF2: the IMU with the GNSS, RTK
+# when PX4's GPS has it, and the magnetometer's heading, or a dual-antenna GNSS's with EKF2_GPS_CTRL bit 3) as
+# nav_msgs/Odometry on topic, which the pose window draws (live on the laptop: view_laptop.launch.py; it needs no
+# px4_msgs). A live run's bag records source as received; a replay runs px4_gt.py again on it. Live it needs the
+# uXRCE-DDS agent running (README "PX4"); without PX4 the VIO runs and px4_gt says it waits
+px4_gt:
+  source: /fmu/out/vehicle_local_position_v1  # px4_msgs/VehicleLocalPosition (v1.17 adds _v1: its MESSAGE_VERSION
+                                              # is 1), up to 50 Hz. The VIO isn't fed to PX4: the two are independent.
+                                              # Also replay.launch.py's default gt_topic (ground_truth:=px4)
+  topic: /holybro_vio/px4_pose    # nav_msgs/Odometry: position ENU from EKF2's origin, orientation the heading alone
+                                  # (PX4's roll and pitch aren't in the message), stamp timestamp_sample (on the
+                                  # Jetson's clock: PX4's UXRCE_DDS_SYNCT 1, its default). Not on /tf
+  frame_id: px4_local_enu         # its header.frame_id (x east, y north, z up)
+  child_frame_id: px4_body        # its child_frame_id (x forward, y left, z up)
+  period: 1.0                     # [s] status line
+
+# The GNSS (gnss.launch.py; holybro_vio.launch.py gnss:=true): whatever gives the fixes, they come out on ONE topic,
+# topic, as gps_msgs/GPSFix, which the run's bag records (openvins/letvins.launch.py gnss:=true, ~8 KB/s at 20 Hz), so
+# the bag doesn't depend on the source. Recorded only: not a GT (that is PX4's, px4_gt). README "GNSS"
 gnss:
-  topic: /gps/fix
-  frame_id: gnss_ant1             # header.frame_id: the position is ANT1's (the UM982's primary antenna); not on /tf
+  topic: /holybro_vio/gnss_fix    # the GNSS topic of holybro_vio: gps_msgs/GPSFix, track = the drone's heading
+  source: um982                   # where the fixes come from:
+                                  #   um982: scripts/gnss_fix.py reads the UM982 on the Jetson's USB (um982 below) and
+                                  #     publishes topic itself
+                                  #   a topic (absolute name), e.g. /fmu/out/vehicle_gps_position (PX4's GPS, with
+                                  #     the uXRCE-DDS agent running): scripts/gnss_relay.py republishes it on topic.
+                                  #     Its type: gps_msgs/GPSFix, sensor_msgs/NavSatFix (no heading) or
+                                  #     px4_msgs/SensorGps (a heading only from a dual-antenna GPS)
+  frame_id: gnss_ant1             # header.frame_id of the fixes made on the Jetson (um982: the position is ANT1's, the
+                                  # UM982's primary antenna; PX4's SensorGps). Not on /tf. GPSFix and NavSatFix sources
+                                  # keep their own header
+  period: 1.0                     # [s] status line (gnss_fix or gnss_relay)
+
+# gnss.source um982: scripts/gnss_fix.py reads the UM982 (dual antenna) on the Jetson's USB and publishes gnss.topic,
+# one GPSFix per GGA epoch: ANT1's position (RTK when the receiver gets corrections: status.status 19 RTK fixed, 20 RTK
+# float), its uncertainty (GST) and, in track, the drone's heading from the two antennas (deg from true north,
+# clockwise; NOT the course over ground), NaN when that epoch's heading isn't fixed. header.stamp = when the fix
+# arrived on the Jetson, time = the fix's UTC time. Not used with another source. README "The UM982 on the
+# Jetson's USB"
+um982:
   port: /dev/serial/by-id/SET-ME  # the UM982's USB serial port: ls -l /dev/serial/by-id/ with it plugged in. Not a
                                   # /dev/ttyUSB* name: those follow the plugging order. The launch refuses to start
                                   # while this doesn't exist
@@ -177,4 +216,3 @@ gnss:
                                   # laptop sends its NTRIP stream there: RTK corrections page, "Forward corrections
                                   # over UDP", address = the Jetson's, this port. 0: none (the receiver gets them
                                   # some other way, e.g. its own NTRIP client)
-  period: 1.0                     # [s] status line

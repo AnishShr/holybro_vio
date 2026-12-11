@@ -5,9 +5,8 @@ holybro_vio.launch.py starts both). letvins.launch.py is the same with LET-VINS.
   ros2 launch holybro_vio openvins.launch.py record:=all        # the bag also holds the input: images, IMU, ...
   ros2 launch holybro_vio openvins.launch.py record:=none       # no bag, nothing kept
   ros2 launch holybro_vio openvins.launch.py run:=hover_1 config:=other.yaml
-  ros2 launch holybro_vio openvins.launch.py ground_truth:=mocap  # + the mocap's camera pose, also in the bag
-  ros2 launch holybro_vio openvins.launch.py gnss:=true         # the bag also records the UM982's /gps/fix (the
-                                                                # receiver: gnss.launch.py)
+  ros2 launch holybro_vio openvins.launch.py gnss:=true         # the bag also records the GNSS, gnss.topic
+                                                                # (/holybro_vio/gnss_fix, from gnss.launch.py)
 
 To run OpenVINS again on a recorded run (record:=all) instead of the camera: replay.launch.py.
 
@@ -21,16 +20,15 @@ What runs:
                                 launch.
   vio_pose                      the camera's pose from OpenVINS's IMU pose (pose.topic, Odometry), /tf global ->
                                 camera_link (the driver's static tree hangs under global: one tree), and one status
-                                line per second: rate, delay behind the camera, position, uncertainty. With
-                                ground_truth:=mocap only while the mocap is there: no GT, no camera pose (OpenVINS
-                                runs anyway)
-  gt_pose                       with ground_truth:=mocap: scripts/gt_pose.py, the mocap's pose of the drone
-                                (ground_truth.mocap_topic) as the camera's pose in global, placed on the VIO's first
-                                camera pose (ground_truth.topic), and one status line per second
-  bag_record                    unless record:=none: ros2 bag of the poses (+ the input with record:=all; + the GT
-                                with ground_truth:=mocap, and with record:=all the mocap's own pose too, for replays;
-                                + gnss.topic with gnss:=true, which gnss.launch.py publishes: started separately, or
-                                by holybro_vio.launch.py gnss:=true)
+                                line per second: rate, delay behind the camera, position, uncertainty
+  px4_gt                        the GT, always: scripts/px4_gt.py, PX4's local position (px4_gt.source, through the
+                                uXRCE-DDS agent) as nav_msgs/Odometry on px4_gt.topic (the laptop's window draws it),
+                                and one status line per second. Without PX4 (the agent not running, no GNSS fix) it
+                                says it waits; the VIO runs anyway
+  bag_record                    unless record:=none: ros2 bag of the poses, the GTs' sources as received (px4_gt.source;
+                                ground_truth.mocap_topic while the laptop's mocap client publishes it), for replays
+                                (+ the input with record:=all; + gnss.topic with gnss:=true, which gnss.launch.py
+                                publishes: started separately, or by holybro_vio.launch.py gnss:=true)
 Topics: pose.topic (default /holybro_vio/camera_pose: the left infrared camera's pose in OpenVINS's world frame
 "global"), /tf (global -> camera_link), /ov_msckf/poseimu (OpenVINS's IMU pose, one per image), ...
 Files: run_dir = <data_dir>/<run> unless record:=none: the YAML used, openvins/ (OpenVINS's config), bag/. With

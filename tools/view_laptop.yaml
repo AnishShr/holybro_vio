@@ -1,14 +1,9 @@
 # The live pose window on the LAPTOP (tools/view_laptop.launch.py), for a run on the Jetson started over ssh (where
 # there is no screen). Every key is required. Paths are relative to the repository (~/holybro_vio).
 
-# The Jetson's settings, read so both sides agree: dds.domain_id (the drone's domain), pose.topic (the VIO camera
-# pose) and view (the window's redraw period and how it uses a GNSS GT)
+# The Jetson's settings, read so both sides agree: dds.domain_id (the drone's domain), the topics (pose.topic, the VIO
+# camera pose; px4_gt.topic, the GT: PX4's local position) and view (the window's redraw period)
 vio_config: ros2_ws/src/holybro_vio/config/holybro_vio.yaml
 # Fast DDS profile for the window's process: finds the Jetson (its address in the file), never waits on a full Wi-Fi
 # queue (see the file). The same as tools/mocap_laptop.yaml's
 dds_profile: ros2_ws/src/holybro_vio/config/fastdds_laptop.xml
-
-# The GT drawn with the VIO unless the launch's gt_topic:= says otherwise: the Jetson's RTK GNSS (holybro_vio.yaml
-# gnss.topic; the run started with gnss:=true). Others: /holybro_vio/gt_camera_pose (the mocap's, ground_truth:=mocap),
-# none. The window reads the topic's type: gps_msgs/GPSFix or nav_msgs/Odometry
-gt_topic: /gps/fix

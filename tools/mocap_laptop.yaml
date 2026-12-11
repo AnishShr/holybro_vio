@@ -1,8 +1,9 @@
-# The mocap client on the LAPTOP (tools/mocap_laptop.launch.py), for the Jetson's ground_truth:=mocap. Every key
-# is required. Paths are relative to the repository (~/holybro_vio).
+# The mocap client on the LAPTOP (tools/mocap_laptop.launch.py), for the Jetson's runs in the lab: their bags record
+# the mocap's pose, a replay's GT with ground_truth:=mocap. Every key is required. Paths are relative to the
+# repository (~/holybro_vio).
 
 # The Jetson's settings, read for two values so both sides agree: dds.domain_id (the drone's domain) and
-# ground_truth.mocap_topic (the one mocap topic the drone subscribes to; this launch publishes it)
+# ground_truth.mocap_topic (the one mocap topic the drone records; this launch publishes it)
 vio_config: ros2_ws/src/holybro_vio/config/holybro_vio.yaml
 # Fast DDS profile for the laptop's processes: finds the Jetson (its address in the file), never waits on a full
 # Wi-Fi queue (see the file)

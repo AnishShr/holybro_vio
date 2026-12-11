@@ -29,7 +29,8 @@ One line per period on the launch's screen:
   VIO - GT  the newest VIO pose minus the newest GT pose when the VIO pose arrives (rough: the VIO's delay, ~50 ms,
             times the speed comes in)
 
-Writes no files. Started by launch/openvins.launch.py and launch/replay.launch.py with ground_truth:=mocap.
+Writes no files. Started by launch/replay.launch.py with ground_truth:=mocap (on the recorded mocap pose, played
+under replay.gt_play_topic); live runs take PX4's GT instead (px4_gt.py).
 
   gt_pose.py --mocap-topic T --vio-topic /holybro_vio/camera_pose --topic /holybro_vio/gt_camera_pose
              --max-rate 60 --frame camera_link --xyz X Y Z --rpy R P Y --max-age 0.5 --period 1.0 [--ros-args ...]

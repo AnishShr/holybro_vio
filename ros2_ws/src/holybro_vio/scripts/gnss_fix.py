@@ -60,9 +60,10 @@ One line per --period on the launch's screen:
   RTCM in     bytes per second from --rtcm-udp-port written to the receiver
   stamp - UTC the median of header.stamp - time: the receiver's output delay + the transfer + this clock's offset
 
-Writes no files. Started by launch/gnss.launch.py (holybro_vio.launch.py gnss:=true).
+Writes no files. Started by launch/gnss.launch.py (holybro_vio.launch.py gnss:=true) when gnss.source is um982, on
+gnss.topic (holybro_vio's one GNSS topic, whatever the source).
 
-  gnss_fix.py --port PATH --baud 115200 --reconnect 2.0 --send [CMD ...] --topic /gps/fix --frame-id gnss_ant1
+  gnss_fix.py --port PATH --baud 115200 --reconnect 2.0 --send [CMD ...] --topic /holybro_vio/gnss_fix --frame-id gnss_ant1
               --heading-offset 0.0 --heading-types NARROW_INT [TYPE ...] --max-age 1.5 --rtcm-udp-port 13330
               --period 1.0 [--ros-args ...]
 """
@@ -548,7 +549,7 @@ class GnssFix:
                 n_lines, a.port, n_bad)
             return
         if n_fix == 0 or newest is None:
-            say("%d valid sentences, no GGA: enable GGA output on this port (gnss.send_on_start)", n_valid)
+            say("%d valid sentences, no GGA: enable GGA output on this port (um982.send_on_start)", n_valid)
             return
         fix, g, heading_text, h = newest
         q = fix["quality"]

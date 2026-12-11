@@ -6,8 +6,8 @@ D435i is on the Jetson's USB 3; its two infrared images and its IMU are used. On
 
 - **VIO**: [OpenVINS](https://github.com/rpng/open_vins) v2.7 (MSCKF filter, KLT front end, CPU) or **LET-VINS**
   ([LET-NET2](https://github.com/linyicheng1/LET-NET2)'s features on the GPU through ONNX Runtime, with VINS-Fusion's
-  back end), chosen with `vio:=openvins|letvins`. The camera pose, the status line, the bag, the mocap GT, the GNSS and
-  the replays are the same for both.
+  back end), chosen with `vio:=openvins|letvins`. The camera pose, the status line, the bag, the GT (PX4's local
+  position live; in replays that or the mocap's), the GNSS and the replays are the same for both.
 - **PX4 over uXRCE-DDS**: the agent, over the baseboard's Ethernet, and the offboard tests of `px4_offboard_tests`:
   hover, cmd_vel velocity teleop, and body rates + thrust. They fly outdoors on PX4's own GPS. The VIO rides along:
   it isn't fed to PX4.
@@ -32,10 +32,10 @@ Humble container (x86): "What has been checked", "Not tested / open".
 |---|---|
 | `holybro_vio.launch.py` | the camera and the VIO (`vio:=openvins` or `letvins`) (+ `gnss.launch.py` with `gnss:=true`), from one YAML |
 | `realsense.launch.py` | `realsense2_camera_node`: infra1 + infra2, fixed exposure 6000 us, projector off; IMU united at ~200 Hz |
-| `openvins.launch.py` | `openvins_start.py` → `run_subscribe_msckf`; `vio_pose.py`; `gt_pose.py` (`ground_truth:=mocap`); `ros2 bag record` |
+| `openvins.launch.py` | `openvins_start.py` → `run_subscribe_msckf`; `vio_pose.py`; `px4_gt.py` (the GT: PX4's local position); `ros2 bag record` |
 | `letvins.launch.py` | the same with `letvins_start.py` → `let_vins_node` (LET-VINS) |
-| `gnss.launch.py` | `gnss_fix.py`: a UM982 RTK GNSS on the Jetson's USB → `/gps/fix` (gps_msgs/GPSFix) |
-| `replay.launch.py` | the same, fed from a recorded run's bag instead of the camera (`replay_play.py` → `ros2 bag play`); `vio:=`; `pose_view.py`, a window with the path (`view:=true`) |
+| `gnss.launch.py` | the GNSS on `/holybro_vio/gnss_fix` (gps_msgs/GPSFix), from `gnss.source`: `gnss_fix.py` (a UM982 on the Jetson's USB) or `gnss_relay.py` (any GNSS topic, e.g. PX4's GPS) |
+| `replay.launch.py` | the same, fed from a recorded run's bag instead of the camera (`replay_play.py` → `ros2 bag play`); `vio:=`; the GT from the bag (`ground_truth:=px4\|mocap\|none`, `gt_topic:=`: `px4_gt.py` or `gt_pose.py`); `pose_view.py`, a window with the path (`view:=true`) |
 | `px4_offboard_tests` | `agent.launch.py` (PX4's uXRCE-DDS agent) and the offboard tests ("Offboard tests") |
 
 - `openvins_start.py` waits for the camera (camera_info, images, IMU, `/tf_static`). It writes
@@ -46,17 +46,24 @@ Humble container (x86): "What has been checked", "Not tested / open".
 - `vio_pose.py` turns the estimator's IMU pose into the **VIO camera pose** (`/holybro_vio/camera_pose`). It hangs
   the camera driver's static TF tree under the VIO's world frame `global` (`/tf` `global` → `camera_link`: one
   tree), and prints one status line per second.
-- `gt_pose.py` (only with `ground_truth:=mocap`) turns the mocap's pose of the drone into the **GT camera pose**
-  (`/holybro_vio/gt_camera_pose`). It places it on the VIO's first camera pose, so both start at the same pose
-  ("Ground truth from mocap").
-- `gnss_fix.py` (`gnss.launch.py`, or `gnss:=true`) reads a dual-antenna UM982 on the Jetson's USB and publishes its
-  position (RTK with corrections) and heading on `/gps/fix` ("RTK GNSS"). PX4 keeps its own GPS.
+- `px4_gt.py` (every live run) republishes PX4's local position (EKF2's, from
+  `/fmu/out/vehicle_local_position_v1`) as nav_msgs/Odometry on **`/holybro_vio/px4_pose`**: the GT of every live
+  run ("Ground truth: PX4's local position").
+- `gt_pose.py` (only in replays with `ground_truth:=mocap`) turns the recorded mocap pose of the drone into the **GT
+  camera pose** (`/holybro_vio/gt_camera_pose`). It places it on the VIO's first camera pose, so both start at the same
+  pose ("The mocap, for replays").
+- The GNSS (`gnss.launch.py`, or `gnss:=true`) comes out on one topic, `/holybro_vio/gnss_fix` (gps_msgs/GPSFix),
+  whatever gives it (`gnss.source`): `gnss_fix.py` reads a dual-antenna UM982 on the Jetson's USB (RTK position and
+  heading), or `gnss_relay.py` republishes another GNSS topic, e.g. PX4's GPS ("GNSS").
 - The bag records the VIO poses by default (`record:=poses`). `record:=all` adds the input (images, IMU) for replays
-  through either estimator, and `record:=none` records nothing. `gnss:=true` adds `/gps/fix`.
+  through either estimator, and `record:=none` records nothing. It also records the GTs' sources as received: PX4's
+  local position, and the mocap's pose while the laptop's mocap client publishes it (the lab). `gnss:=true` adds
+  `/holybro_vio/gnss_fix`.
 - `replay.launch.py` runs OpenVINS or LET-VINS again on such a run, with the current settings and at any speed
-  ("Replay a run through the VIO"). Its window (`pose_view.py`, `view:=true` by default) draws the camera path as it
-  is estimated, from zero position and heading. For a live run the same window runs on the laptop
-  (`tools/view_laptop.launch.py`), with the GNSS path as the GT.
+  ("Replay a run through the VIO"), with a GT from the bag: PX4's local position (the default) or the mocap's pose,
+  from the recorded topic or another one (`gt_topic:=`). Its window (`pose_view.py`, `view:=true` by default) draws
+  the camera path as it is estimated and the GT's, from zero position and heading. For a live run the same window
+  runs on the laptop (`tools/view_laptop.launch.py`), with PX4's local position as the GT.
 - No text files are written: what a run produces is in its bag, to replay and view in rviz (`config/view.rviz`) or a
   plotter of your own.
 
@@ -65,7 +72,7 @@ Humble container (x86): "What has been checked", "Not tested / open".
 - `ros2_ws/src/holybro_vio/`: this repository's ROS 2 package:
   - `launch/`
   - `config/holybro_vio.yaml`: DDS, camera, which cameras the VIO uses, the camera pose, files, the bag, replays,
-    the mocap GT, the GNSS
+    the GTs (PX4's, the mocap's), the GNSS
   - `config/openvins/`: OpenVINS's own tuning; `config/letvins/vins_settings.yaml`: LET-VINS's (VINS-Fusion's)
   - `config/view.rviz`: rviz view of the VIO poses and the GT (a replayed bag, or live)
   - `config/fastdds_laptop.xml`: the laptop's DDS profile ("DDS")
@@ -263,10 +270,10 @@ The steps run on the Jetson, over ssh, inside tmux. In every new shell there, fi
 source ~/holybro_vio/ros2_ws/install/setup.bash
 ```
 
-With a UM982 RTK GNSS on the Jetson's USB (outdoors, as it needs the sky): set it up once ("RTK GNSS"), check it
-alone with `ros2 launch holybro_vio gnss.launch.py` (its status line should reach RTK_FIXED with the corrections
-forwarded from QGC), then add `gnss:=true` to the launches of steps 2, 3, 5 and 6. Without `gnss:=true` the receiver
-isn't read, plugged in or not.
+With a GNSS (outdoors, as it needs the sky; the UM982 on the Jetson's USB, or another source: "GNSS"): set it up
+once, check it alone with `ros2 launch holybro_vio gnss.launch.py` (the UM982's status line should reach RTK_FIXED
+with the corrections forwarded from QGC), then add `gnss:=true` to the launches of steps 2, 3, 5 and 6. Without
+`gnss:=true` no GNSS is read or recorded.
 
 ### Step 1. Camera alone (bench)
 
@@ -483,8 +490,7 @@ ros2 launch holybro_vio holybro_vio.launch.py vio:=letvins    # camera + LET-VIN
 ros2 launch holybro_vio holybro_vio.launch.py record:=all     # the bag also holds the input (images, IMU)
 ros2 launch holybro_vio holybro_vio.launch.py record:=none    # no bag, nothing kept
 ros2 launch holybro_vio holybro_vio.launch.py run:=hover_1    # the run's folder name (default: the start time)
-ros2 launch holybro_vio holybro_vio.launch.py ground_truth:=mocap   # + the GT from mocap (below)
-ros2 launch holybro_vio holybro_vio.launch.py gnss:=true            # + the UM982 RTK GNSS on /gps/fix, in the bag
+ros2 launch holybro_vio holybro_vio.launch.py gnss:=true            # + the GNSS on /holybro_vio/gnss_fix, in the bag
 ```
 
 Or in two terminals (three with the GNSS), so the VIO can be restarted without restarting the camera:
@@ -492,8 +498,8 @@ Or in two terminals (three with the GNSS), so the VIO can be restarted without r
 ```bash
 ros2 launch holybro_vio realsense.launch.py
 ros2 launch holybro_vio gnss.launch.py                              # only for the GNSS
-ros2 launch holybro_vio openvins.launch.py [record:=all|none] [ground_truth:=mocap] [gnss:=true]
-ros2 launch holybro_vio letvins.launch.py  [record:=all|none] [ground_truth:=mocap] [gnss:=true]   # or LET-VINS
+ros2 launch holybro_vio openvins.launch.py [record:=all|none] [gnss:=true]
+ros2 launch holybro_vio letvins.launch.py  [record:=all|none] [gnss:=true]   # or LET-VINS
 ```
 
 All of them take `config:=` (default `holybro_vio.yaml`): a file name in the package's `config/`, or a path. A run name
@@ -570,26 +576,24 @@ global                                  the VIO's world (z up, origin = the IMU 
     |---|---|---|
     | `/holybro_vio/camera_pose`, `/tf`, the estimator's IMU pose, `/tf_static` | yes | yes |
     | `/camera/infra1/image_rect_raw` + `camera_info`, the same for infra2, `/camera/imu` | | yes |
-    | `/holybro_vio/gt_camera_pose` (with `ground_truth:=mocap`) | yes | yes |
-    | the mocap's pose, `ground_truth.mocap_topic` (with `ground_truth:=mocap`) | | yes |
-    | `/gps/fix` (with `gnss:=true`) | yes | yes |
-    | size | ~20 KB/s (+ ~45 KB/s with the GT at 60 Hz) | ~7 MB/s |
+    | PX4's local position, `/fmu/out/vehicle_local_position_v1` (`px4_gt.source`) | yes | yes |
+    | the mocap's pose, `ground_truth.mocap_topic` (while the laptop's mocap client publishes it) | yes | yes |
+    | `/holybro_vio/gnss_fix` (with `gnss:=true`) | yes | yes |
+    | size | ~20 KB/s, + ~12 KB/s of PX4's position at 50 Hz, + ~7 KB/s of mocap at 60 Hz | ~7 MB/s |
 - `record:=none`: only the estimator's config, in `/tmp/holybro_vio/<run>/`.
 
 ### The live window on the laptop
 
 Over ssh the Jetson has no screen, so for a live run the window a replay opens (`pose_view.py`, "Replay a run through
-the VIO") runs on the laptop. It draws the VIO camera path seen from above as the Jetson publishes it, with a GT: by
-default the Jetson's RTK GNSS (`/gps/fix`, the run started with `gnss:=true`). On the laptop (Jazzy, nothing to
-build; `sudo apt install ros-jazzy-gps-msgs` once, for `/gps/fix`), in its own terminal, once the DDS profile has the
-Jetson's address ("DDS"):
+the VIO") runs on the laptop. It draws the VIO camera path seen from above as the Jetson publishes it, with the GT of
+every live run: PX4's local position (`/holybro_vio/px4_pose`, "Ground truth: PX4's local position"). On the laptop
+(Jazzy, nothing to build, no px4_msgs needed), in its own terminal, once the DDS profile has the Jetson's address
+("DDS"):
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-ros2 launch ~/holybro_vio/tools/view_laptop.launch.py                              # OpenVINS + /gps/fix
+ros2 launch ~/holybro_vio/tools/view_laptop.launch.py                              # OpenVINS + PX4's GT
 ros2 launch ~/holybro_vio/tools/view_laptop.launch.py vio:=letvins run:=hover_2    # names only
-ros2 launch ~/holybro_vio/tools/view_laptop.launch.py gt_topic:=/holybro_vio/gt_camera_pose   # the mocap's GT
-ros2 launch ~/holybro_vio/tools/view_laptop.launch.py gt_topic:=none               # the VIO only
 ```
 
 **Both start at zero position and zero heading, then each moves on its own**: nothing is fitted to the other, so
@@ -597,31 +601,27 @@ the gap between the two lines is the VIO's drift (plus what is listed below). Th
 the direction the camera looked in (forward), y its left.
 - The VIO starts at the first pose the window receives: start the window before the VIO initialises, or it starts
   wherever the drone is when the window opens.
-- The GNSS starts at its first fix at or after the VIO's start that is used and has a heading: `status.status` in
-  `view: gnss_status` (`[19]`, RTK fixed, in `holybro_vio.yaml`) and `track` not NaN (the two antennas' heading
-  fixed, NARROW_INT). Until then the line above the plot says what it waits for. Without corrections the fix stays
-  single (status 0): `gnss_status: [0, 18, 20, 19]` draws it anyway, at ~1-2 m.
-- The GNSS heading and the camera's forward direction are taken as the same: `gnss: heading_offset` ("RTK GNSS")
-  must make `track` the drone's forward heading. ANT1 is not at the camera: a lever arm of a few dm, which turns
-  with the drone's yaw, shows up as a difference too.
-- The mocap's GT starts the same way, from its own first pose at or after the VIO's start.
-- The line above the plot: the VIO's rate, time, position, distance from its start and path length; the GT's
-  distance from its start, its fix type and rate (GNSS), and VIO - GT now and as the RMS over the run, each GT sample
-  paired with the VIO's position at its stamp (both stamped on the Jetson).
-- `gt_topic:=` takes any topic of type `gps_msgs/GPSFix` or `nav_msgs/Odometry` (a camera pose in `global`), or
-  `none`; without it, `gt_topic` in `tools/view_laptop.yaml`.
+- PX4's GT starts at its first pose at or after the VIO's start, turned by PX4's heading there: an error in that
+  heading (the magnetometer's, with v1.17's defaults) turns the whole GT path about the start. Its x is the drone's
+  forward axis, taken as the camera's (the D435i looks forward); the lever arm from the flight controller to the
+  camera (some cm) is not taken into account.
+- Indoors PX4 has no position: the line says the GT has nothing yet, and only the VIO is drawn. The mocap is
+  recorded for replays ("The mocap, for replays").
+- The line above the plot: the VIO's rate, time, position, distance from its start and path length; the GT's rate,
+  `eph` and distance from its start, and VIO - GT now and as the RMS over the run, each GT sample paired with the
+  VIO's position at its stamp (both on the Jetson's clock).
 - `vio:=` and `run:=` only name the line and the window: say what the Jetson runs.
 - Like `mocap_laptop.launch.py`, it sets the drone's domain and the profile `config/fastdds_laptop.xml` for its own
   process (not the terminal's), and refuses while the profile's address is `SET-ME`.
-- Only the poses cross the Wi-Fi (15 Hz, the GT's at most 60 Hz), received best effort: a lost one is a gap in the
+- Only the poses cross the Wi-Fi (15 Hz, the GT at most 50 Hz), received best effort: a lost one is a gap in the
   line, and the Jetson never resends one for it.
 - Start it for each run: a new run on the Jetson would continue the old line. Closing it or Ctrl-C leaves the run on
   the Jetson alone.
 - Not `ssh -X` with the window on the Jetson: it would draw on the CPU the VIO needs and send the window over the
   Wi-Fi.
-- `tools/view_laptop.yaml`: the default GT topic, and the holybro_vio.yaml and DDS profile it reads. From
-  `holybro_vio.yaml` (the laptop's copy of the repository: keep it the same as the Jetson's): the domain,
-  `pose: topic` and `view:` (the redraw period and the GNSS fixes used).
+- `tools/view_laptop.yaml`: the holybro_vio.yaml and DDS profile it reads. From `holybro_vio.yaml` (the laptop's copy
+  of the repository: keep it the same as the Jetson's): the domain, the topics (`pose`, `px4_gt`) and `view:` (the
+  redraw period).
 
 ### DDS
 
@@ -660,31 +660,82 @@ QGC, and DDS sends a topic over it only when something there subscribes to it.
   Jetson may print `sequence size exceeds remaining buffer` once when it first meets a Jazzy laptop process: harmless
   (Humble and Jazzy describe their DDS participants differently; no topic data is lost).
 
-## Ground truth from mocap (`ground_truth:=mocap`)
+## Ground truth: PX4's local position
 
-In the lab, indoors: PX4 has no GPS there, so fly by RC in a mode that needs no position ("PX4").
+The GT of every live run is PX4's own estimate of where the drone is: EKF2's local position. PX4 flies on its GPS and
+the VIO isn't fed to it, so the two are independent. Nothing to ask for: every live launch starts `px4_gt.py`. It
+needs the agent ("PX4"); without it, or before PX4 has a position, it says it waits and the VIO runs anyway.
 
 ```bash
-ros2 launch holybro_vio holybro_vio.launch.py ground_truth:=mocap record:=all run:=mocap_hover_1
+ros2 launch px4_offboard_tests agent.launch.py                     # the agent, if it isn't running yet ("PX4")
+ros2 launch holybro_vio holybro_vio.launch.py record:=all run:=flight_1   # the GT comes with every run
+```
+
+`px4_gt.py` takes `/fmu/out/vehicle_local_position_v1` (px4_msgs/VehicleLocalPosition, `px4_gt: source`) and
+republishes it as nav_msgs/Odometry on **`/holybro_vio/px4_pose`** (`px4_gt: topic`), which the laptop's window
+draws without px4_msgs there. The bag records PX4's message as received (~12 KB/s at 50 Hz); a replay runs `px4_gt.py`
+again on it ("Replay a run through the VIO"). The launch refuses to start if px4_msgs isn't built.
+
+| Odometry | from VehicleLocalPosition |
+|---|---|
+| `header.stamp` | `timestamp_sample`, which PX4's DDS client puts on the Jetson's clock (`UXRCE_DDS_SYNCT` 1, the default). More than 1 s off the node's clock (sync off): the arrival time, and the status line says so. In a replay the node's clock is the bag's |
+| `header.frame_id` (`px4_local_enu`) | ENU from EKF2's origin (the first GPS fix after power-on): x = PX4's y (east), y = PX4's x (north), z = -PX4's z |
+| `child_frame_id` (`px4_body`) | the drone: x forward, y left, z up |
+| orientation | the heading alone, a yaw about z (90° - PX4's heading): the message has no roll or pitch |
+| covariance | x, y `eph`²; z `epv`²; yaw `heading_var` |
+
+Only messages with `xy_valid` and a finite position and heading are published: nothing before EKF2 has a position
+(outdoors, before the GPS checks pass: "PX4"). Not on `/tf`: it isn't part of the drone's tree. One status line per
+second:
+
+```
+[px4_gt] /fmu/out/vehicle_local_position_v1 -> /holybro_vio/px4_pose: 50.0 Hz, (E, N) (1.23, -4.56) m, heading
+157.3 deg, eph 0.02 m, epv 0.05 m
+```
+
+followed, when they happen, by messages not valid, dead reckoning, EKF2's position resets (the GT jumps with them)
+and stamps from the arrival time.
+
+**It is as good as what EKF2 fuses:**
+- Position: PX4's GPS. The kit's GPS has no RTK: a metre or two, wandering over a test (`eph` is EKF2's own
+  estimate of it). With an RTK GPS on PX4 (corrections from QGC), centimetres.
+- Heading: with v1.17's defaults (`EKF2_GPS_CTRL` 7) the magnetometer's, a few degrees off near motors and metal. A
+  dual-antenna GPS on PX4 gives a heading (`GPS_YAW_OFFSET`), but EKF2 fuses it only with `EKF2_GPS_CTRL` bit 3 set
+  (15). The window turns the GT by its heading at the VIO's start, so that error turns the whole GT path.
+- The lever arm from the flight controller to the camera (some cm) isn't taken into account.
+- Indoors PX4 has no position (no GPS): no GT live. In the lab, the mocap's pose is recorded instead, for replays.
+
+## The mocap, for replays (`ground_truth:=mocap`)
+
+In the lab, indoors: PX4 has no GPS there, so fly by RC in a mode that needs no position ("PX4"), and the live GT
+(PX4's) has nothing. A live run records the mocap's pose of the drone as it arrives (`ground_truth.mocap_topic`,
+~7 KB/s at 60 Hz) whenever the laptop's mocap client publishes it; a replay then takes it as its GT:
+
+```bash
+# Jetson, with the laptop's mocap client running (below)
+ros2 launch holybro_vio holybro_vio.launch.py record:=all run:=mocap_hover_1
+# then, the VIO again on that run with the mocap as the GT
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/mocap_hover_1 ground_truth:=mocap
 ```
 
 **The X650's rigid body.** Create it in Motive as `holybro_x650`, with `camera_link`'s axes (x forward, z up): the
 name in `rigid_body` (`tools/mocap_laptop.yaml`) and in `ground_truth.mocap_topic` (`holybro_vio.yaml`,
 `/vrpn_mocap/holybro_x650/pose`). Another name: change both.
 
-**No GT, no camera pose.** The VIO starts, initialises and runs as without the GT. But `vio_pose` publishes the VIO
-camera pose (`/holybro_vio/camera_pose` and its `/tf`) only while the mocap is there: its newest pose at most
-`ground_truth.max_age` (0.5 s) old. This holds for the whole run, not only at the start.
-- Without the mocap, the poses are held: not published, not in the bag. `vio_pose` says when that starts and stops,
-  and its status line counts them: `...; NOT PUBLISHED: 15 (no mocap on /vrpn_mocap/holybro_x650/pose for 2.4 s)`.
-- So every camera pose in the bag has the mocap next to it. The GT is anchored on the first published one.
+**No GT, no camera pose** (in the replay). The VIO starts, initialises and runs as without the GT. But `vio_pose`
+publishes the VIO camera pose (`/holybro_vio/camera_pose` and its `/tf`) only while the mocap is there: its newest
+pose at most `ground_truth.max_age` (0.5 s) old. This holds for the whole replay, not only at the start.
+- Without the mocap, the poses are held: not published, not in the replay's bag. `vio_pose` says when that starts and
+  stops, and its status line counts them: `...; NOT PUBLISHED: 15 (no mocap on /holybro_vio/replay/gt_source for
+  2.4 s)`.
+- So every camera pose in the replay's bag has the mocap next to it. The GT is anchored on the first published one.
 - The estimator's own IMU pose is not held: the bag records it, mocap or not.
 
-`gt_pose.py` turns the mocap's pose of the drone into the camera's pose, in the VIO's frame, starting from the same
-pose as the VIO:
+In the replay, `gt_pose.py` turns the mocap's pose of the drone into the camera's pose, in the VIO's frame, starting
+from the same pose as the VIO:
 
-1. The mocap gives the rigid body's pose in the mocap's world (`ground_truth.mocap_topic`, geometry_msgs/PoseStamped
-   from vrpn_mocap). It starts wherever the drone stands.
+1. The mocap gives the rigid body's pose in the mocap's world (`ground_truth.mocap_topic` in the bag, or the topic
+   `gt_topic:=` names; geometry_msgs/PoseStamped from vrpn_mocap). It starts wherever the drone stands.
 2. `gt_pose.py` moves it to the camera: from the rigid body to `camera_link` with `ground_truth.frame`, `xyz` and
    `rpy` in `holybro_vio.yaml`, then down the driver's `/tf_static` to `camera_infra1_optical_frame`.
 3. When the VIO's first camera pose comes, it takes the newest mocap pose and places the mocap's camera exactly on
@@ -700,8 +751,7 @@ another yaw than OpenVINS's; the GT is anchored on each run's first pose, so it 
 **Topic** `/holybro_vio/gt_camera_pose` (nav_msgs/Odometry, `ground_truth.topic`). It has the same frames as
 `/holybro_vio/camera_pose`: `global` and `camera_infra1_optical_frame`. The covariance and the twist are zeros. The
 stamp is the mocap message's. Nothing goes on `/tf`: the GT is not part of the tree. ~740 bytes per message: ~45 KB/s
-in the bag at 60 Hz. The mocap's own pose is in the bag only with `record:=all`, which a replay with
-`ground_truth:=mocap` needs to place it again.
+in the replay's bag at 60 Hz.
 
 **The mocap client runs on the laptop** (Jazzy; once: `sudo apt install ros-jazzy-vrpn-mocap ros-jazzy-topic-tools`):
 the VRPN server (the mocap PC, 192.168.1.163) is on the lab network.
@@ -734,13 +784,13 @@ ros2 topic echo /vrpn_mocap/holybro_x650/pose --once  # frame_id world, the rigi
 - The raw topic at 0 Hz: the client gets nothing from the mocap PC (the server and port, the rigid body tracked and
   streamed in Motive). The raw topic fine but `/vrpn_mocap/...` at 0 Hz: the throttle isn't running.
 - **On the Jetson**, before the launch: `export ROS_DOMAIN_ID=10 ROS_LOCALHOST_ONLY=0; ros2 daemon stop; ros2 topic
-  list | grep vrpn` shows the mocap topic (if empty, again after ~5 s; if still empty: "DDS").
-- **Before arming:** `[vio_pose] the mocap is there: camera pose published` means the mocap arrives;
-  `[vio_pose] camera pose held: no mocap on ... yet` means it doesn't reach the Jetson's processes.
+  hz /vrpn_mocap/holybro_x650/pose` shows ~50-60 Hz (if nothing, again after ~5 s; if still nothing: "DDS"). The run's
+  bag records what arrives: check after the run with `ros2 bag info` (the mocap topic's message count).
 
 **Clocks:** the GT's stamps are the laptop's clock (vrpn_mocap stamps when it receives a pose, unless
 `use_vrpn_timestamps`), the VIO's the Jetson's. An offset doesn't change the anchoring (the drone is still then) or
-the paths, but it shifts the GT against the VIO in a plot over time. Sync the Jetson to the laptop with chrony, once
+the paths, but it shifts the GT against the VIO in a plot over time, and in the replay it decides which mocap pose
+`vio_pose` and `gt_pose` see as current. Sync the Jetson to the laptop with chrony, once
 per computer (chrony replaces `systemd-timesyncd`):
 
 ```bash
@@ -761,14 +811,13 @@ sudo systemctl restart chrony
 - **Check on the Jetson before a run:** `chronyc tracking`: `Reference ID` the laptop and `System time` a few ms at
   most. On the laptop, `sudo chronyc clients` lists the Jetson.
 
-**Where the camera sits on the rigid body** (`ground_truth: frame, xyz, rpy`) is not measured: now `camera_link` at the
-rigid body's origin, with its axes. A wrong
-rotation turns the whole GT path; a wrong `xyz` moves the GT by about |xyz| times the rotation since the start (10 cm
-and 30° of yaw: 5 cm). At the anchor, `gt_pose` prints a tilt check: the angle between the mocap's z and the VIO's
-gravity, seen from the camera. It should be a few degrees at most; more means `rpy`'s roll or pitch is wrong. Yaw and
-`xyz` it can't check.
+**Where the camera sits on the rigid body** (`ground_truth: frame, xyz, rpy`) is not measured: now `camera_link` at
+the rigid body's origin, with its axes. A wrong rotation turns the whole GT path; a wrong `xyz` moves the GT by about
+|xyz| times the rotation since the start (10 cm and 30° of yaw: 5 cm). At the anchor (in the replay), `gt_pose`
+prints a tilt check: the angle between the mocap's z and the VIO's gravity, seen from the camera. It should be a few
+degrees at most; more means `rpy`'s roll or pitch is wrong. Yaw and `xyz` it can't check.
 
-**Status line**, once a second:
+**Status line** (in the replay), once a second:
 
 ```
 [gt_pose] mocap 60 Hz, GT 55 Hz, GT camera at (0.10, -0.02, 0.84) m, VIO - GT 0.04 m (largest 0.07)
@@ -777,17 +826,60 @@ gravity, seen from the camera. It should be a few degrees at most; more means `r
 `VIO - GT` is the newest VIO pose minus the newest GT pose, when the VIO pose arrives. It is rough: the VIO's delay
 times the speed comes in.
 
-## RTK GNSS: a UM982 on the Jetson's USB (`gnss:=true`)
+## GNSS (`gnss:=true`)
 
-Optional ground truth outdoors. A dual-antenna UM982 plugs into one of the Jetson's USB ports, not into the flight
-controller: PX4 keeps the kit's GPS. `scripts/gnss_fix.py` reads it and publishes `/gps/fix` (gps_msgs/GPSFix), one
-message per position epoch (GGA; 20 Hz on the Jackal's UM982). With `gnss:=true` the run's bag records it (~8 KB/s).
-Settings: `gnss` in `holybro_vio.yaml`. Written 2026-12-10, not run yet.
+Optional, recorded only: not a GT (that is PX4's local position). Whatever gives the fixes, they come out on one
+topic, **`/holybro_vio/gnss_fix`** (`gnss: topic`, gps_msgs/GPSFix, `track` = the drone's heading). The run's bag
+records that topic (`gnss:=true`, ~8 KB/s at 20 Hz), so it doesn't change with the source. `gnss: source` in
+`holybro_vio.yaml` says where the fixes come from:
+
+| `gnss: source` | node | the fixes |
+|---|---|---|
+| `um982` | `gnss_fix.py` | a dual-antenna UM982 on the Jetson's USB, read directly: RTK position and the drone's heading ("The UM982 on the Jetson's USB") |
+| a topic, e.g. `/fmu/out/vehicle_gps_position` | `gnss_relay.py` | that topic republished: `gps_msgs/GPSFix` as it is, `sensor_msgs/NavSatFix` (another driver; no heading), `px4_msgs/SensorGps` (PX4's GPS, with the uXRCE-DDS agent running; a heading only from a dual-antenna GPS) |
+
+```bash
+ros2 launch holybro_vio gnss.launch.py                     # alone, to check it: nothing recorded
+ros2 launch holybro_vio holybro_vio.launch.py gnss:=true   # camera + VIO + GNSS; /holybro_vio/gnss_fix in the bag
+```
+
+**Another GNSS topic** (`gnss_relay.py`): it waits for the topic to appear, reads its type and republishes each
+message. One status line per second:
+
+```
+[gnss_relay] /fmu/out/vehicle_gps_position (px4_msgs/msg/SensorGps) -> /holybro_vio/gnss_fix: 10.0 Hz, RTK fixed,
+heading 157.3 deg (10/10)
+```
+
+- **PX4's GPS** (`px4_msgs/SensorGps`, `/fmu/out/vehicle_gps_position`, which v1.17 publishes by default): stamped
+  with its `timestamp`, which PX4's DDS client puts on the Jetson's clock (`UXRCE_DDS_SYNCT` 1, the default; more
+  than 1 s off, e.g. with it 0: the arrival time), `frame_id` = `gnss: frame_id`. `fix_type` →
+  `status.status`: 2D and 3D 0, RTCM code differential 18, RTK float 20, RTK fixed 19, none -1. `heading` → `track`,
+  degrees from north, clockwise (PX4 has applied `GPS_YAW_OFFSET`; NaN without a dual-antenna GPS). Also `vel_m_s`
+  (speed), `time_utc_usec`, satellites, HDOP, VDOP; not `eph`/`epv`. The kit's GPS has no RTK.
+- **`sensor_msgs/NavSatFix`** (another driver): its header (the driver's stamp), status (0 fix, 1 SBAS, 2 GBAS: many
+  drivers report RTK as 2), position and covariance. It has no heading.
+- **`gps_msgs/GPSFix`**: as it is.
+- Anything else: said once, nothing published. A source stamped on another computer needs its clock synchronised
+  with the Jetson's (chrony), to be compared with the VIO's poses by stamp.
+
+**Comparing the VIO with it** is not written yet: the VIO's poses are in `global` (origin where it initialised, yaw
+arbitrary), `/holybro_vio/gnss_fix` is the antenna in WGS84. It needs latitude/longitude/altitude → local ENU around
+the first RTK-fixed fix, the lever arm antenna → camera (measured on the drone), RTK_FIXED fixes only, and an SE3
+alignment; both are stamped on the Jetson's clock. `replay.launch.py` neither plays nor records
+`/holybro_vio/gnss_fix`: the recorded run's bag has it.
+
+### The UM982 on the Jetson's USB (`gnss: source: um982`)
+
+A dual-antenna UM982 plugs into one of the Jetson's USB ports, not into the flight controller: PX4 keeps the kit's
+GPS. `scripts/gnss_fix.py` reads it and publishes `/holybro_vio/gnss_fix`, one message per position epoch (GGA; 20 Hz
+on the Jackal's UM982). Settings: `um982` in `holybro_vio.yaml` (and `gnss: frame_id`, `period`). Written 2026-12-10,
+not run yet.
 
 **Once, on the Jetson:** `ros-humble-gps-msgs` and `python3-serial` are in `check`'s list. With the UM982 plugged in,
 `ls -l /dev/serial/by-id/` names it (`-> ../../ttyUSB0` or `ttyACM0`).
 
-- Put that `/dev/serial/by-id/...` path in `gnss: port` (the launch refuses to start until it exists): ttyUSB numbers
+- Put that `/dev/serial/by-id/...` path in `um982: port` (the launch refuses to start until it exists): ttyUSB numbers
   follow the plugging order. The node also refuses a port another process has open, and writes nothing to its port
   (commands, RTCM) before the receiver's own sentences have come from it.
 - `baud`: the rate of the UM982 port behind its USB (115200 on the Jackal).
@@ -795,14 +887,7 @@ Settings: `gnss` in `holybro_vio.yaml`. Written 2026-12-10, not run yet.
   daemon has taken it. `sudo apt remove brltty`, then plug it in again.
 - `Permission denied`: `sudo usermod -aG dialout $USER`, then log in again.
 
-**Run** (outdoors, clear sky):
-
-```bash
-ros2 launch holybro_vio gnss.launch.py                     # alone, to check the receiver: nothing recorded
-ros2 launch holybro_vio holybro_vio.launch.py gnss:=true   # camera + VIO + GNSS; /gps/fix in the run's bag
-```
-
-The status line, once per second:
+Run it as above (outdoors, clear sky). The status line, once per second:
 
 ```
 [gnss_fix] 20.0 Hz RTK_FIXED, 31 sats, std n/e/u 0.008/0.007/0.015 m, corr age 1.0 s, heading 157.32 deg (NARROW_INT,
@@ -819,12 +904,12 @@ std 0.48 deg, baseline 0.631 m, 20/20), RTCM in 410 B/s, stamp - UTC 38 ms
 | RTCM in | bytes per second from QGC written to the receiver (`rtcm_udp_port`) |
 | stamp - UTC | arrival on the Jetson minus the fix's GNSS time: the receiver's output delay + transfer + the clock's offset |
 
-**What is in `/gps/fix`:**
+**What `gnss_fix.py` publishes:**
 
 | field | value |
 |---|---|
 | `header.stamp` | when the fix arrived on the Jetson (its clock): later than the fix's epoch by the status line's "stamp - UTC" |
-| `header.frame_id` | `gnss_ant1`: the position is ANT1's (the UM982's primary antenna). Not on `/tf` |
+| `header.frame_id` | `gnss: frame_id`, `gnss_ant1`: the position is ANT1's (the UM982's primary antenna). Not on `/tf` |
 | `status.status` | 19 RTK fixed, 20 RTK float, 18 DGNSS, 0 single, -1 no fix (GGA's quality) |
 | `latitude`, `longitude` | WGS84, degrees |
 | `altitude` | metres above mean sea level (GGA's) |
@@ -842,25 +927,18 @@ UNIHEADINGA log's GPS time of week minus its leap seconds = GGA's UTC time).
 - **`heading_offset`:** 0 if ANT2 is straight ahead of ANT1 on the drone, 180 if ANT1 is ahead, 90 if ANT2 is to the
   left of ANT1, -90 if to the right.
 - **No GST** (the Jackal's UM982 didn't send it): no uncertainty in the messages. To turn it on without
-  reconfiguring the receiver: `send_on_start: ["GPGST COM1 0.05"]` with the COM port behind the USB. The receiver's
-  reply (`response: OK`) is printed; it forgets the command at power-off unless `SAVECONFIG` follows.
+  reconfiguring the receiver: `um982: send_on_start: ["GPGST COM1 0.05"]` with the COM port behind the USB. The
+  receiver's reply (`response: OK`) is printed; it forgets the command at power-off unless `SAVECONFIG` follows.
 
 **RTK corrections.** Without RTCM from a base station the fix stays SINGLE (~1-2 m).
 - From QGC on the laptop: its RTK corrections page, the NTRIP caster, and **Forward corrections over UDP**: address
-  the Jetson's, port `13330` (`gnss: rtcm_udp_port`). The node writes every datagram to the receiver; its status
+  the Jetson's, port `13330` (`um982: rtcm_udp_port`). The node writes every datagram to the receiver; its status
   line then shows `RTCM in ... B/s`, then `corr age`, and the fix goes SINGLE → RTK_FLOAT → RTK_FIXED. Older QGC
   builds without that option can't forward.
 - Or the receiver's own NTRIP client (its SIM), with nothing forwarded by QGC. Use one source, not both: two
   streams from different bases would be interleaved.
 - `RTCM in` > 0 but no `corr age` ever: the receiver doesn't take RTCM on that port (check its port configuration in
   the UM982 manual).
-
-**Comparing the VIO with it.** Live, in the laptop's window ("The live window on the laptop"): both from zero
-position and heading, planar, RTK-fixed fixes with a heading only, no lever arm. A full comparison afterwards is not
-written yet: the VIO's poses are in `global` (origin where it initialised, yaw arbitrary), `/gps/fix` is ANT1 in
-WGS84. It needs latitude/longitude/altitude → local ENU around the first RTK-fixed fix, the lever arm ANT1 → camera
-(measured on the drone), RTK_FIXED fixes only, and an SE3 alignment; both are stamped on the Jetson's clock.
-`replay.launch.py` neither plays nor records `/gps/fix`: the recorded run's bag has it.
 
 ## Replay and view a run (laptop)
 
@@ -884,18 +962,18 @@ ros2 bag play ~/holybro_vio/data/handheld_1/bag      # add -r 4 to play 4x faste
   camera looks, red = its right, green = down). It keeps them all until the display is reset (Displays panel, Reset
   button at the bottom), e.g. before playing the bag again.
 - **Camera:** the current camera pose (`camera_infra1_optical_frame` on `/tf`), as bigger axes.
-- **GT trail** (runs with `ground_truth:=mocap`): the GT camera poses, kept the same way, as yellow arrows along the
+- **GT trail** (replays with `ground_truth:=mocap`): the GT camera poses, kept the same way, as yellow arrows along the
   camera's x (its right). Where VIO and GT agree, they lie on the camera trail's red axes.
 - **TF** (off; tick it in the Displays panel): the whole tree, every frame under `global`.
 - The same view works live, on the laptop with `localhost_only: false` (and, if needed, the profile: "DDS").
 
-**VIO against GT, top view** (runs with `ground_truth:=mocap`): `tools/plot_vio_gt.py` draws the GT (black) and the
+**VIO against GT, top view** (replays with `ground_truth:=mocap`): `tools/plot_vio_gt.py` draws the GT (black) and the
 VIO (yellow; OpenVINS or LET-VINS, told by the estimator's topic in the bag) camera paths with a line of numbers above
 them, prints the numbers, saves the figure and shows it:
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-run=~/holybro_vio/data/mocap_hover_1
+run=~/holybro_vio/data/mocap_hover_1_replay_2026-12-11_15-00-00   # a replay with ground_truth:=mocap (its folder)
 ~/holybro_vio/tools/plot_vio_gt.py $run $run/vio_vs_gt.png
 ```
 
@@ -949,42 +1027,59 @@ in the Docker image ("Docker"). **Stop the camera driver first:** the bag plays 
 
 ```bash
 source ~/holybro_vio/ros2_ws/install/setup.bash
-ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1                 # OpenVINS, at 1x
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1                 # OpenVINS, at 1x, PX4's GT
 ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1 vio:=letvins    # LET-VINS
 ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1 rate:=0.5       # half speed
 ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1 run:=flight_1_noise10   # its own name
 ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1 record:=none    # keep nothing
-ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/mocap_hover_1 ground_truth:=mocap
 ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1 view:=false     # no window
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/mocap_hover_1 ground_truth:=mocap   # the mocap's
+ros2 launch holybro_vio replay.launch.py bag:=... ground_truth:=mocap gt_topic:=/vrpn_mocap/other_body/pose
+ros2 launch holybro_vio replay.launch.py bag:=... gt_topic:=/fmu/out/vehicle_local_position  # another PX4 topic
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 ground_truth:=none  # a bag without a GT
 ```
+
+**The GT** comes from a topic of the bag, played with the camera's (`ground_truth:=`, `gt_topic:=`):
+
+| `ground_truth:=` | the bag's topic (`gt_topic:=` names another) | type | in the replay |
+|---|---|---|---|
+| `px4` (default) | `/fmu/out/vehicle_local_position_v1` (`px4_gt: source`), in every live run's bag | px4_msgs/VehicleLocalPosition | `px4_gt.py` → `/holybro_vio/px4_pose`, as live ("Ground truth: PX4's local position") |
+| `mocap` | `/vrpn_mocap/holybro_x650/pose` (`ground_truth: mocap_topic`), in the lab's bags | geometry_msgs/PoseStamped | `gt_pose.py` → `/holybro_vio/gt_camera_pose`, placed on the replay's first VIO pose ("The mocap, for replays") |
+| `none` | | | no GT |
+
+- `gt_topic:=` replaces the topic: another rigid body, a PX4 topic of another name, a bag recorded by something
+  else. The launch refuses a topic the bag doesn't have, or of another type, and lists the bag's topics of the right
+  type.
+- The player publishes it as `/holybro_vio/replay/gt_source` (`replay: gt_play_topic`), not under its recorded name:
+  a replay on the Jetson while PX4's agent (or a mocap client) runs gets only the bag's GT. Humble's player says so
+  with `[WARN] ... [rcl]: Found remap rule '...:=/holybro_vio/replay/gt_source'. This syntax is deprecated`: harmless,
+  the remap works.
+- A bag without a GT (e.g. `hover_1`): `ground_truth:=none`.
 
 **The window** (`pose_view.py`, `view:=true`, the default) draws the VIO camera path as it is estimated, seen from
 above (no height), from zero position and heading: x the camera's forward direction at its first pose, y its left,
-the start as a grey dot and the camera now as a yellow one. With `ground_truth:=mocap` it draws the GT too (thick
-black), started the same way from its own first pose. The line above it, planar too: the pose rate, the time, the
-camera's (x, y) in `global`, its distance from the first pose, the path length and VIO - GT. It is redrawn every
-`view: period` s (`holybro_vio.yaml`). Closing it ends only the window; the replay goes on.
+the start as a grey dot and the camera now as a yellow one. It draws the GT too (thick black; not with
+`ground_truth:=none`), started the same way from its own first pose. The line above it, planar too: the pose rate,
+the time, the camera's (x, y) in `global`, its distance from the first pose, the path length and VIO - GT. It is
+redrawn every `view: period` s (`holybro_vio.yaml`). Closing it ends only the window; the replay goes on.
 - It needs a display: on the Jetson over ssh it says `no display` and ends, and the replay runs as before. On the
   Jetson's own desktop, use `view:=false` when the replay measures the load: drawing takes CPU time.
 - For a live run the same window runs on the laptop: "The live window on the laptop".
-
-`ground_truth:=mocap` replays the run's mocap pose too, and `gt_pose` places it on the replay's first VIO pose, as in
-a live run. The run must have been recorded with `ground_truth:=mocap` (and `record:=all`); the launch refuses a bag
-without the mocap's topic.
 
 **What happens:**
 1. The start script reads the camera's calibration from the bag itself, writes the replay's `openvins/` or `letvins/`
    from the current settings, and starts the estimator.
 2. `replay_play` waits until the estimator has subscribed to the IMU and the images (LET-VINS: after LET-NET2's
-   warm-up), then plays the bag from its first message: the camera topics the estimator uses and `/tf_static`, not
-   the run's old outputs. It also publishes `/clock` (the bag's time).
+   warm-up), then plays the bag from its first message: the camera topics the estimator uses, `/tf_static` and the
+   GT's topic, not the run's old outputs. It also publishes `/clock` (the bag's time).
 3. The `[vio_pose]` lines come as in a live run. Its clock is the bag's, so `Hz` counts poses per second of camera
    time, and `delay` is in the bag's time (the real delay times the rate).
 4. When the bag has played, the launch ends `replay.end_wait` s later, and the replay's bag is closed.
 
-**The replay's bag** has the same topics as a live run's (`record:=poses`, with the GT's if `ground_truth:=mocap`),
-plus the features each update used: `/ov_msckf/points_msckf` and `/ov_msckf/points_slam` (OpenVINS),
-`/let_vins_estimator/point_cloud` (LET-VINS). Their count per image shows whether the camera updates are working.
+**The replay's bag** has the replay's poses as a live run's (`record:=poses`), its GT (`/holybro_vio/px4_pose` or
+`/holybro_vio/gt_camera_pose`), plus the features each update used: `/ov_msckf/points_msckf` and
+`/ov_msckf/points_slam` (OpenVINS), `/let_vins_estimator/point_cloud` (LET-VINS). Their count per image shows whether
+the camera updates are working.
 
 **What the rate changes, and what it doesn't:** the estimators use the images' and IMU's own stamps, so with enough
 CPU the estimate is the same at any rate. The rate only changes how much time each image gets. If a replay at
@@ -1008,7 +1103,7 @@ docker compose -f docker/compose.yaml run --rm --user "$(id -u):$(id -g)" --name
 # inside, once: the submodules, the agent, the workspace (onnxruntime has nothing to do in the image)
 ./setup_workspace.py --config setup.yaml sources check onnxruntime agent build
 source ros2_ws/install/setup.bash
-ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 vio:=letvins   # a run copied into data/
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1 vio:=letvins  # a run copied into data/
 ```
 
 - `--rm`: the container goes when its shell exits. `--user`: the files it writes into the repository are yours.
@@ -1155,6 +1250,21 @@ on x86-64; the Jetson is aarch64 (ARM), and its own parts are untested ("Not tes
   of the pushed branch, set up as the Docker image is (setup.yaml's apt list, `~/onnxruntime` linked to the release):
   `sources check onnxruntime agent build` pass, all 8 packages build (11 min), and the `hover_1` replays give the
   same: OpenVINS 15 Hz, 14.1 m, final (-0.19, 0.05, -0.05) m; LET-VINS 7-8 Hz, 13.1 m, final (0.08, -0.39, -0.02) m.
+- The GT, 2026-12-11 (same container, plus the laptop's Jazzy):
+  - A live launch (no camera) starts `px4_gt.py`, which waits for PX4; the bag records
+    `/fmu/out/vehicle_local_position_v1` and `/vrpn_mocap/holybro_x650/pose` with the poses. Without px4_msgs built
+    the launch refuses before making the run folder.
+  - Replays refuse, with the bag's topics of the right type: `hover_1` with the default `ground_truth:=px4` (no
+    VehicleLocalPosition in it), a `gt_topic:=` of another type (a px4_msgs VehicleOdometry for `px4`), a missing
+    mocap topic, `gt_topic:=` with `ground_truth:=none`.
+  - A mocap replay end to end on a real handheld D435i bag with mocap (another rigid body: `gt_topic:=`), with
+    OpenVINS initialising dynamically for that test (the bag never stands still; the drone's settings wait for it):
+    the GT arrives as `/holybro_vio/replay/gt_source` at ~240 Hz, `gt_pose` anchors it on the first VIO pose (tilt
+    check 2.0°), the replay's bag holds 723 camera poses and 2953 GT poses, `tools/plot_vio_gt.py` on it: RMSE
+    0.20 m, max 0.37 m.
+  - `px4_gt.py` and the laptop's window (no `gt:=`), Jazzy: a real ground robot's odometry published both as the VIO
+    pose and as VehicleLocalPosition (the frame turned 40°): the window draws PX4's line on the VIO's, VIO - PX4
+    0.00 m over 95 m. A replay with `ground_truth:=px4` has not run: no bag with PX4's position and the camera yet.
 
 ## Not tested / open
 
@@ -1165,7 +1275,12 @@ on x86-64; the Jetson is aarch64 (ARM), and its own parts are untested ("Not tes
 - The kit GPS's wander at these low heights and small fences (no RTK).
 - The camera's exposure outdoors, and td at that exposure.
 - The X650's mocap rigid body, and where the camera sits on it.
-- VIO vs RTK GNSS (`/gps/fix`): local ENU, the ANT1 → camera lever arm, RTK_FIXED only ("RTK GNSS").
+- VIO vs RTK GNSS (`/holybro_vio/gnss_fix`): local ENU, the antenna → camera lever arm, RTK_FIXED only ("GNSS").
+- `gnss_relay.py` on a real source (PX4's `SensorGps` on the X650, a NavSatFix driver).
+- `px4_gt.py` on the X650's PX4, and how good that GT is there: the kit's GPS without RTK, the magnetometer's
+  heading.
+- A plot of the VIO against PX4's GT afterwards: `tools/plot_vio_gt.py` and `config/view.rviz` draw only the mocap's
+  GT (`/holybro_vio/gt_camera_pose`, a replay's); PX4's is drawn only by the window.
 - Feeding the VIO to PX4 (`/fmu/in/vehicle_visual_odometry`): not needed while PX4 flies on its GPS; only for
   flights without GPS (indoors).
 - Loop closure.

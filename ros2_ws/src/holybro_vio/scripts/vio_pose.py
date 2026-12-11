@@ -35,9 +35,9 @@ and one line per period on the launch's screen, readable over ssh without rviz:
 
 Before the first pose it says what the estimator waits for.
 
-No GT, no camera pose (--mocap-topic, ground_truth:=mocap): the topic and /tf are published only while the mocap is
-there, i.e. its newest pose came at most --mocap-max-age s ago (on the node's clock). The estimator runs regardless, and
-the status line goes on; it says when poses are held and how many:
+No GT, no camera pose (--mocap-topic: replay.launch.py ground_truth:=mocap): the topic and /tf are published only
+while the mocap is there, i.e. its newest pose came at most --mocap-max-age s ago (on the node's clock). The
+estimator runs regardless, and the status line goes on; it says when poses are held and how many:
 
   [vio_pose] 15.0 Hz, ..., 3.2 m travelled; NOT PUBLISHED: 15 (no mocap on /vrpn_mocap/holybro_x650/pose for 2.4 s)
 

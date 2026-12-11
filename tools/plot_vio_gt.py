@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Top view of a run's VIO camera path against its mocap GT camera path (runs with ground_truth:=mocap), with the
+"""Top view of a run's VIO camera path against its mocap GT camera path (replays with ground_truth:=mocap), with the
 position error, the time offset between the two and the estimator's rate above it (OpenVINS, or LET-VINS on branch
 jetson_x650: told apart by the IMU pose topic in the bag). Laptop side, after copying the run back:
   source /opt/ros/jazzy/setup.bash

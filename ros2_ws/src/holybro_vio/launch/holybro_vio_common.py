@@ -1,7 +1,8 @@
 """What holybro_vio's launch files share: the YAML (config:=, every key required), the DDS settings for every process
-they start, the run folder, and the estimator (OpenVINS or LET-VINS), vio_pose, gt_pose (ground_truth:=mocap),
-gnss_fix (gnss.launch.py) and bag record actions (openvins.launch.py / letvins.launch.py live through live_run,
-replay.launch.py from a bag). Not a launch file."""
+they start, the run folder, and the estimator (OpenVINS or LET-VINS), vio_pose, px4_gt (the GT: live always, replays
+with ground_truth:=px4), gt_pose (replays with ground_truth:=mocap), gnss_fix or gnss_relay (gnss.launch.py) and bag
+record actions (openvins.launch.py / letvins.launch.py live through live_run, replay.launch.py from a bag). Not a
+launch file."""
 import os
 import shutil
 import time
@@ -22,15 +23,18 @@ SCHEMA = {
     "pose": {"topic": str, "period": NUMBER},
     "files": {"data_dir": str, "tmp_dir": str},
     "record": {"storage": str, "max_cache_size": int},
-    "replay": {"start_delay": NUMBER, "end_wait": NUMBER, "clock": NUMBER},
-    "view": {"period": NUMBER, "gnss_status": list},
+    "replay": {"start_delay": NUMBER, "end_wait": NUMBER, "clock": NUMBER, "gt_play_topic": str},
+    "view": {"period": NUMBER},
     "ground_truth": {"topic": str, "mocap_topic": str, "max_rate": NUMBER, "frame": str, "xyz": list, "rpy": list,
                      "max_age": NUMBER},
-    "gnss": {"topic": str, "frame_id": str, "port": str, "baud": int, "reconnect": NUMBER, "send_on_start": list,
-             "heading_offset": NUMBER, "heading_types": list, "max_age": NUMBER, "rtcm_udp_port": int,
-             "period": NUMBER},
+    "px4_gt": {"source": str, "topic": str, "frame_id": str, "child_frame_id": str, "period": NUMBER},
+    "gnss": {"topic": str, "source": str, "frame_id": str, "period": NUMBER},
+    "um982": {"port": str, "baud": int, "reconnect": NUMBER, "send_on_start": list, "heading_offset": NUMBER,
+              "heading_types": list, "max_age": NUMBER, "rtcm_udp_port": int},
 }
-GROUND_TRUTH = ("none", "mocap")  # the ground_truth:= launch arg
+GROUND_TRUTH = ("px4", "mocap", "none")  # replay.launch.py's ground_truth:= (live runs: always PX4's)
+# The type of the recorded topic each ground_truth:= takes as its source (replay.launch.py gt_topic:=)
+GT_TYPE = {"px4": "px4_msgs/msg/VehicleLocalPosition", "mocap": "geometry_msgs/msg/PoseStamped"}
 VIO = ("openvins", "letvins")  # the vio:= launch arg (holybro_vio.launch.py, replay.launch.py): the YAML section too
 LABEL = {"openvins": "OpenVINS", "letvins": "LET-VINS"}
 STREAMS = {"stereo": ["infra1", "infra2"], "infra1": ["infra1"]}  # <vio>.camera -> the infrared streams it uses
@@ -102,10 +106,13 @@ def load(context):
     replay = cfg["replay"]
     if replay["start_delay"] <= 0 or replay["end_wait"] < 0 or replay["clock"] <= 0:
         raise RuntimeError("%s: replay start_delay and clock must be > 0, end_wait >= 0" % path)
-    view = cfg["view"]
-    if view["period"] <= 0 or not view["gnss_status"] or not all(
-            isinstance(s, int) and not isinstance(s, bool) for s in view["gnss_status"]):
-        raise RuntimeError("%s: view period must be > 0, gnss_status a list of integers" % path)
+    if not replay["gt_play_topic"].startswith("/"):
+        raise RuntimeError("%s: replay gt_play_topic %s: an absolute topic name" % (path, replay["gt_play_topic"]))
+    if replay["gt_play_topic"] in (cfg["px4_gt"]["source"], cfg["ground_truth"]["mocap_topic"]):
+        raise RuntimeError("%s: replay gt_play_topic %s: not a live GT topic (the replay's GT must not mix with a "
+                           "live one)" % (path, replay["gt_play_topic"]))
+    if cfg["view"]["period"] <= 0:
+        raise RuntimeError("%s: view period must be > 0" % path)
     gt = cfg["ground_truth"]
     for k in ("xyz", "rpy"):
         if len(gt[k]) != 3 or not all(isinstance(v, NUMBER) and not isinstance(v, bool) for v in gt[k]):
@@ -115,19 +122,35 @@ def load(context):
             raise RuntimeError("%s: ground_truth %s %s: an absolute topic name" % (path, k, gt[k]))
     if gt["max_age"] <= 0 or gt["max_rate"] <= 0:
         raise RuntimeError("%s: ground_truth max_age and max_rate must be > 0" % path)
+    px4 = cfg["px4_gt"]
+    for k in ("source", "topic"):
+        if not px4[k].startswith("/"):
+            raise RuntimeError("%s: px4_gt %s %s: an absolute topic name" % (path, k, px4[k]))
+    if px4["source"] == px4["topic"]:
+        raise RuntimeError("%s: px4_gt source and topic are both %s" % (path, px4["topic"]))
+    if px4["period"] <= 0:
+        raise RuntimeError("%s: px4_gt period must be > 0" % path)
     gnss = cfg["gnss"]
     if not gnss["topic"].startswith("/"):
         raise RuntimeError("%s: gnss topic %s: an absolute topic name" % (path, gnss["topic"]))
-    if min(gnss["baud"], gnss["reconnect"], gnss["max_age"], gnss["period"]) <= 0:
-        raise RuntimeError("%s: gnss baud, reconnect, max_age and period must be > 0" % path)
-    if not 0 <= gnss["rtcm_udp_port"] <= 65535:
-        raise RuntimeError("%s: gnss rtcm_udp_port %d: 0 (none) .. 65535" % (path, gnss["rtcm_udp_port"]))
-    if not all(isinstance(c, str) and c.strip() for c in gnss["send_on_start"]):
-        raise RuntimeError("%s: gnss send_on_start is %r, not a list of commands ([] for none)"
-                           % (path, gnss["send_on_start"]))
-    if not gnss["heading_types"] or not all(isinstance(t, str) and t for t in gnss["heading_types"]):
-        raise RuntimeError("%s: gnss heading_types is %r, not a list of UNIHEADINGA types"
-                           % (path, gnss["heading_types"]))
+    if gnss["source"] != "um982" and not gnss["source"].startswith("/"):
+        raise RuntimeError("%s: gnss source %s: um982, or an absolute topic name" % (path, gnss["source"]))
+    if gnss["source"] == gnss["topic"]:
+        raise RuntimeError("%s: gnss source and topic are both %s: the source is another topic, republished on "
+                           "topic" % (path, gnss["topic"]))
+    if gnss["period"] <= 0:
+        raise RuntimeError("%s: gnss period must be > 0" % path)
+    um982 = cfg["um982"]
+    if min(um982["baud"], um982["reconnect"], um982["max_age"]) <= 0:
+        raise RuntimeError("%s: um982 baud, reconnect and max_age must be > 0" % path)
+    if not 0 <= um982["rtcm_udp_port"] <= 65535:
+        raise RuntimeError("%s: um982 rtcm_udp_port %d: 0 (none) .. 65535" % (path, um982["rtcm_udp_port"]))
+    if not all(isinstance(c, str) and c.strip() for c in um982["send_on_start"]):
+        raise RuntimeError("%s: um982 send_on_start is %r, not a list of commands ([] for none)"
+                           % (path, um982["send_on_start"]))
+    if not um982["heading_types"] or not all(isinstance(t, str) and t for t in um982["heading_types"]):
+        raise RuntimeError("%s: um982 heading_types is %r, not a list of UNIHEADINGA types"
+                           % (path, um982["heading_types"]))
     return path, cfg
 
 
@@ -213,10 +236,11 @@ def estimator(cfg, vio, run_dir, source):
     return (openvins if vio == "openvins" else letvins)(cfg, run_dir, source)
 
 
-def vio_pose(cfg, run_dir, sim_time, ground_truth, vio):
+def vio_pose(cfg, run_dir, sim_time, vio, mocap_topic):
     """vio_pose.py: the camera pose from the estimator's IMU pose, /tf global -> camera_link, the status line.
-    sim_time: its clock (for the delay) is /clock (a replay's bag player) instead of this computer's. ground_truth
-    mocap: it publishes the camera pose only while the mocap is there (a pose at most ground_truth.max_age old)"""
+    sim_time: its clock (for the delay) is /clock (a replay's bag player) instead of this computer's. mocap_topic (a
+    replay with ground_truth:=mocap; else None): it publishes the camera pose only while that mocap pose is there (at
+    most ground_truth.max_age old)"""
     pose, gt = cfg["pose"], cfg["ground_truth"]
     return Node(
         package="holybro_vio", executable="vio_pose.py", name="vio_pose",
@@ -224,19 +248,19 @@ def vio_pose(cfg, run_dir, sim_time, ground_truth, vio):
                    "--extrinsics", os.path.join(run_dir, vio, EXTRINSICS[vio]),
                    "--camera-info-topic", camera_prefix(cfg) + "/infra1/camera_info",  # cam0 is infra1, stereo or not
                    "--topic", pose["topic"], "--period", str(pose["period"]),
-                   "--mocap-topic", gt["mocap_topic"] if ground_truth == "mocap" else "none",
+                   "--mocap-topic", mocap_topic or "none",
                    "--mocap-max-age", str(gt["max_age"])],
         parameters=[{"use_sim_time": sim_time}],
         output="screen", emulate_tty=True)
 
 
-def gt_pose(cfg, sim_time):
-    """gt_pose.py (ground_truth:=mocap): the mocap's pose of the drone as the camera's pose in global, placed on the
-    VIO's first camera pose. sim_time: as vio_pose's"""
+def gt_pose(cfg, sim_time, mocap_topic):
+    """gt_pose.py (a replay with ground_truth:=mocap): the mocap's pose of the drone (on mocap_topic) as the camera's
+    pose in global on ground_truth.topic, placed on the VIO's first camera pose. sim_time: as vio_pose's"""
     gt = cfg["ground_truth"]
     return Node(
         package="holybro_vio", executable="gt_pose.py", name="gt_pose",
-        arguments=["--mocap-topic", gt["mocap_topic"], "--vio-topic", cfg["pose"]["topic"], "--topic", gt["topic"],
+        arguments=["--mocap-topic", mocap_topic, "--vio-topic", cfg["pose"]["topic"], "--topic", gt["topic"],
                    "--max-rate", str(gt["max_rate"]), "--frame", gt["frame"],
                    "--xyz"] + [repr(float(v)) for v in gt["xyz"]]
         + ["--rpy"] + [repr(float(v)) for v in gt["rpy"]]
@@ -245,33 +269,72 @@ def gt_pose(cfg, sim_time):
         output="screen", emulate_tty=True)
 
 
-def gnss_fix(cfg):
-    """gnss_fix.py: the UM982 on gnss.port as gps_msgs/GPSFix on gnss.topic (RTCM from gnss.rtcm_udp_port to the
-    receiver). Raises unless the port exists: a run asked to have the GNSS doesn't start without it"""
-    g = cfg["gnss"]
-    port = os.path.expanduser(g["port"])
-    if not os.path.exists(port):
-        by_id = "/dev/serial/by-id"
-        found = sorted(os.listdir(by_id)) if os.path.isdir(by_id) else []
-        raise RuntimeError("gnss.port %s not found (the receiver unplugged, or the YAML not set). %s has: %s"
-                           % (port, by_id, ", ".join(found) or "nothing"))
+def px4_gt(cfg, source, sim_time):
+    """px4_gt.py (the GT: live always, on px4_gt.source; replays with ground_truth:=px4, on the played topic): PX4's
+    VehicleLocalPosition as nav_msgs/Odometry on px4_gt.topic. sim_time: as vio_pose's (PX4's stamps are compared with
+    the node's clock). Raises unless px4_msgs is built: nothing starts without the GT"""
+    try:
+        get_package_prefix("px4_msgs")
+    except Exception:  # PackageNotFoundError
+        raise RuntimeError("the GT (PX4's local position) needs px4_msgs (the submodule ros2_ws/src/px4_msgs), and it "
+                           "isn't in this workspace: build it (README \"The Jetson\")")
+    g = cfg["px4_gt"]
     return Node(
-        package="holybro_vio", executable="gnss_fix.py", name="gnss_fix",
-        arguments=["--port", port, "--baud", str(g["baud"]), "--reconnect", str(g["reconnect"]),
-                   "--send"] + [c.strip() for c in g["send_on_start"]]
-        + ["--topic", g["topic"], "--frame-id", g["frame_id"],
-           "--heading-offset=%r" % float(g["heading_offset"]),  # "=": a negative value isn't taken for an option
-           "--heading-types"] + g["heading_types"]
-        + ["--max-age", str(g["max_age"]), "--rtcm-udp-port", str(g["rtcm_udp_port"]), "--period", str(g["period"])],
+        package="holybro_vio", executable="px4_gt.py", name="px4_gt",
+        arguments=["--source", source, "--topic", g["topic"], "--frame-id", g["frame_id"],
+                   "--child-frame-id", g["child_frame_id"], "--period", str(g["period"])],
+        parameters=[{"use_sim_time": sim_time}],
         output="screen", emulate_tty=True)
 
 
-def gt_topics(cfg, ground_truth, raw):
-    """What the bag records for ground_truth:= (none: nothing): the GT camera pose; raw: also the mocap's own pose
-    (record:=all, so that a replay can place it again)"""
-    if ground_truth == "none":
-        return []
-    return [cfg["ground_truth"]["topic"]] + ([cfg["ground_truth"]["mocap_topic"]] if raw else [])
+def gnss_fix(cfg):
+    """gnss_fix.py (gnss.source um982): the UM982 on um982.port as gps_msgs/GPSFix on gnss.topic (RTCM from
+    um982.rtcm_udp_port to the receiver). Raises unless the port exists: a run asked to have the GNSS doesn't start
+    without it"""
+    g, u = cfg["gnss"], cfg["um982"]
+    port = os.path.expanduser(u["port"])
+    if not os.path.exists(port):
+        by_id = "/dev/serial/by-id"
+        found = sorted(os.listdir(by_id)) if os.path.isdir(by_id) else []
+        raise RuntimeError("um982.port %s not found (the receiver unplugged, or the YAML not set). %s has: %s"
+                           % (port, by_id, ", ".join(found) or "nothing"))
+    return Node(
+        package="holybro_vio", executable="gnss_fix.py", name="gnss_fix",
+        arguments=["--port", port, "--baud", str(u["baud"]), "--reconnect", str(u["reconnect"]),
+                   "--send"] + [c.strip() for c in u["send_on_start"]]
+        + ["--topic", g["topic"], "--frame-id", g["frame_id"],
+           "--heading-offset=%r" % float(u["heading_offset"]),  # "=": a negative value isn't taken for an option
+           "--heading-types"] + u["heading_types"]
+        + ["--max-age", str(u["max_age"]), "--rtcm-udp-port", str(u["rtcm_udp_port"]), "--period", str(g["period"])],
+        output="screen", emulate_tty=True)
+
+
+def gnss_relay(cfg):
+    """gnss_relay.py (gnss.source a topic): that topic (GPSFix, NavSatFix or PX4's SensorGps) republished as
+    gps_msgs/GPSFix on gnss.topic"""
+    g = cfg["gnss"]
+    return Node(
+        package="holybro_vio", executable="gnss_relay.py", name="gnss_relay",
+        arguments=["--source", g["source"], "--topic", g["topic"], "--frame-id", g["frame_id"],
+                   "--period", str(g["period"])],
+        output="screen", emulate_tty=True)
+
+
+def gt_sources(cfg):
+    """What a live run's bag records for the GTs, as received (the sources a replay's ground_truth:= takes): PX4's
+    local position, and the mocap's pose (only there while the laptop's mocap client publishes it, in the lab)"""
+    return [cfg["px4_gt"]["source"], cfg["ground_truth"]["mocap_topic"]]
+
+
+def gt_output(cfg, ground_truth):
+    """The GT topic drawn and recorded for ground_truth:= (None with none): px4_gt.py's or gt_pose.py's"""
+    return {"px4": cfg["px4_gt"]["topic"], "mocap": cfg["ground_truth"]["topic"]}.get(ground_truth)
+
+
+def gt_view(cfg, ground_truth):
+    """pose_view.py's arguments for the GT of ground_truth:= (--gt, and --gt-topic but with none)"""
+    topic = gt_output(cfg, ground_truth)
+    return ["--gt", ground_truth] + ([] if topic is None else ["--gt-topic", topic])
 
 
 def input_topics(cfg, vio):
@@ -294,40 +357,33 @@ LIVE_ARGS = [
     ("run", "", "the run's name (its folder); empty: the start time, e.g. 2026-12-01_14-05-09"),
     ("record", "poses", "poses: a bag of the VIO poses in <files.data_dir>/<run>/bag | all: also the input (images, "
                         "camera_info, IMU) | none: no bag, nothing kept"),
-    ("ground_truth", "none", "none | mocap: the mocap's camera pose (ground_truth in the YAML), started at the VIO's "
-                             "first pose, on ground_truth.topic and in the bag"),
-    ("gnss", "false", "true: the bag also records gnss.topic, the UM982's GPSFix (gnss.launch.py runs the receiver; "
-                      "holybro_vio.launch.py gnss:=true starts it)"),
+    ("gnss", "false", "true: the bag also records gnss.topic, the GNSS's GPSFix (gnss.launch.py publishes it from "
+                      "gnss.source; holybro_vio.launch.py gnss:=true starts it)"),
 ]
 RECORD = ("poses", "all", "none")
 
 
 def live_run(context, vio):
     """openvins.launch.py's and letvins.launch.py's actions (LIVE_ARGS): the estimator on the live camera, vio_pose,
-    gt_pose with ground_truth:=mocap, and the bag"""
+    px4_gt (the GT: PX4's local position, always) and the bag"""
     path, cfg = load(context)
     record = choice(context, "record", RECORD)
-    ground_truth = choice(context, "ground_truth", GROUND_TRUTH)
     gnss = flag(context, "gnss")
     installed("%s_start.py" % vio)  # before the run's folder is made
-    if ground_truth == "mocap":
-        installed("gt_pose.py")
+    installed("px4_gt.py")
+    gt = px4_gt(cfg, cfg["px4_gt"]["source"], sim_time=False)  # refuses without px4_msgs, before the folder is made
     keep = record != "none"
     run_dir, bag_dir = run_folder(context, cfg, path, keep, start_time())
-    actions = dds(cfg, vio) + [LogInfo(msg="[%s] run %s, record %s, camera %s (%s), ground truth %s, gnss %s"
-                                       % (vio, run_dir, record, camera_prefix(cfg), cfg[vio]["camera"], ground_truth,
+    actions = dds(cfg, vio) + [LogInfo(msg="[%s] run %s, record %s, camera %s (%s), GT PX4's %s -> %s, gnss %s"
+                                       % (vio, run_dir, record, camera_prefix(cfg), cfg[vio]["camera"],
+                                          cfg["px4_gt"]["source"], cfg["px4_gt"]["topic"],
                                           "recorded (%s)" % cfg["gnss"]["topic"] if gnss and keep
                                           else "not recorded"))]
     actions.append(estimator(cfg, vio, run_dir, "live"))
-    actions.append(vio_pose(cfg, run_dir, False, ground_truth, vio))
-    if ground_truth == "mocap":
-        actions.append(gt_pose(cfg, sim_time=False))
-        if cfg["dds"]["localhost_only"]:
-            actions.append(LogInfo(msg="[%s] dds.localhost_only is true: %s must be published on this computer; "
-                                       "from a mocap client on another computer it needs localhost_only false"
-                                       % (vio, cfg["ground_truth"]["mocap_topic"])))
+    actions.append(vio_pose(cfg, run_dir, False, vio, None))
+    actions.append(gt)
     if keep:
-        topics = [cfg["pose"]["topic"]] + pose_topics(vio) + gt_topics(cfg, ground_truth, record == "all")
+        topics = [cfg["pose"]["topic"]] + pose_topics(vio) + gt_sources(cfg)
         if record == "all":
             topics += input_topics(cfg, vio)
         if gnss:

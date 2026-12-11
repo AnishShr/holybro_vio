@@ -7,7 +7,8 @@
     OpenVINS or LET-VINS live on a drone's companion computer (branch jetson_x650: the Holybro X650's Jetson Orin
     Nano, ROS 2 Humble) with a RealSense D435i: the camera driver, the estimator (config written from the camera's
     calibration at each start), the VIO camera pose with a status line, and a bag of the poses (optionally of the
-    input too); replays of recorded runs through either estimator; the UM982 RTK GNSS on USB as gps_msgs/GPSFix.
+    input too); replays of recorded runs through either estimator; PX4's local position or the mocap as ground
+    truth; a GNSS (the UM982 RTK on USB, or any GNSS topic) as gps_msgs/GPSFix on one topic.
   </description>
   <maintainer email="todo@todo.todo">holybro_vio</maintainer>
   <license>GPL-3.0-only</license>
@@ -26,7 +27,9 @@
   <exec_depend>realsense2_camera</exec_depend>
   <exec_depend>ov_msckf</exec_depend>
   <!-- let_vins (vio:=letvins) is not a dependency here: it needs ONNX Runtime, so a workspace without it still builds
-       the OpenVINS part. setup.yaml's colcon.packages_up_to builds it. -->
+       the OpenVINS part. setup.yaml's colcon.packages_up_to builds it. Nor px4_msgs (px4_gt.py, the GT of every live
+       run and of replays with ground_truth:=px4; gnss_relay.py, PX4's GPS as gnss.source): px4_offboard_tests in the
+       same list builds it; without it the live launches and those replays refuse to start, and the relay says so. -->
   <exec_depend>ros2bag</exec_depend>
   <exec_depend>rosbag2_py</exec_depend>
   <exec_depend>python3-numpy</exec_depend>

@@ -1,8 +1,9 @@
-"""The mocap client on the LAPTOP for holybro_vio's ground_truth:=mocap (Jazzy; apt ros-jazzy-vrpn-mocap and
-ros-jazzy-topic-tools):
+"""The mocap client on the LAPTOP for holybro_vio's runs in the lab (Jazzy; apt ros-jazzy-vrpn-mocap and
+ros-jazzy-topic-tools): the Jetson's bag records the mocap's pose, which a replay takes as its GT
+(replay.launch.py ground_truth:=mocap).
   ros2 launch ~/holybro_vio/tools/mocap_laptop.launch.py [config:=<yaml>]
 Settings: tools/mocap_laptop.yaml (config:=, every key required), and from the Jetson's holybro_vio.yaml (the
-repository's copy) its domain and the mocap topic its gt_pose / vio_pose subscribe to.
+repository's copy) its domain and the mocap topic its bag records (ground_truth.mocap_topic).
 - vrpn_mocap's client reads the mocap PC (VRPN) and publishes every rigid body at the mocap's rate (~240 Hz) under
   raw_namespace: on the laptop only, nothing on the drone subscribes to them.
 - topic_tools throttle forwards rigid_body's pose at most `rate` times a second to ground_truth.mocap_topic: the one
