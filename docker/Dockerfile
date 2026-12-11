@@ -3,13 +3,17 @@
 # The image holds only dependencies. The repository is mounted (compose.yaml) at ~/holybro_vio and set up inside with
 # setup_workspace.py, as on the Jetson: sources check onnxruntime agent build (README "Docker").
 #
-# Derived from the vio_humble image the branch was first built and replayed in (the laptop's ~/vio_humble_docker,
-# 2026-11-13): the same base, Ubuntu's OpenCV 4.5, CUDA 12.8 runtime, cuDNN 9 and ONNX Runtime 1.22.0 (x64 GPU
-# release). Not taken over: its SuperVINS-only parts (zenoh bridge, evo, vrpn_mocap, Python ONNX Runtime) and its
-# Ceres 2.1 from source: setup.yaml's apt list brings Ubuntu's Ceres 2.0, as on the Jetson.
+# Nothing in it is built for the computer it's built or run on: no CUDA is compiled (no nvcc), and the workspace is
+# compiled later, inside the container, with generic flags. The versions are the ones the branch was built and
+# replayed with: the base image by digest, CUDA 12.8, cuDNN 9.28.1.4 and ONNX Runtime 1.22.0 (x64 GPU release).
+# Ubuntu's OpenCV 4.5 and Ceres 2.0 (setup.yaml's apt list, as on the Jetson). The apt packages of the base's and
+# ROS's repositories come in their newest version at build time: ROS's repository keeps no older ones.
 #
 # Build context: the repository (compose.yaml), of which only setup.yaml is sent (Dockerfile.dockerignore).
-FROM osrf/ros:humble-desktop
+
+# osrf/ros:humble-desktop (amd64) as of 2026-09-10, pinned: the tag moves when OSRF rebuilds it. A newer one:
+# docker buildx imagetools inspect osrf/ros:humble-desktop (its Digest), then rebuild and replay a run to check
+FROM osrf/ros:humble-desktop@sha256:fb07245b32187d74350be25323d8ad2f8ca5c25c325759911a1eff2267a49c1e
 
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-c"]
@@ -19,14 +23,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         git wget ca-certificates build-essential cmake pkg-config python3-yaml \
     && rm -rf /var/lib/apt/lists/*
 
-# CUDA 12.8 runtime libraries + cuDNN 9 for ONNX Runtime's CUDA provider (no nvcc: nothing here compiles CUDA).
-# 12.8, as in vio_humble: the laptop's RTX 5060 (Blackwell) needs it; older GPUs run it too (an NVIDIA driver for
-# CUDA 12 on the host).
+# CUDA 12.8 runtime libraries + cuDNN 9 for ONNX Runtime's CUDA provider (no nvcc: nothing here compiles CUDA),
+# at fixed versions (NVIDIA's repository keeps them). 12.8: the first CUDA with Blackwell GPUs (RTX 50xx); older GPUs
+# run it too. The host needs the NVIDIA Container Toolkit and a driver for CUDA 12.8 (570 or newer)
 RUN wget -q https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2204/x86_64/cuda-keyring_1.1-1_all.deb \
  && dpkg -i cuda-keyring_1.1-1_all.deb && rm cuda-keyring_1.1-1_all.deb \
  && apt-get update && apt-get install -y --no-install-recommends \
-        cuda-cudart-12-8 libcublas-12-8 libcufft-12-8 libcurand-12-8 cuda-nvrtc-12-8 \
-        libcudnn9-cuda-12 \
+        cuda-cudart-12-8=12.8.90-1 libcublas-12-8=12.8.5.5-1 libcufft-12-8=11.3.3.83-1 \
+        libcurand-12-8=10.3.9.90-1 cuda-nvrtc-12-8=12.8.93-1 \
+        libcudnn9-cuda-12=9.28.1.4-1 \
     && rm -rf /var/lib/apt/lists/*
 
 # ONNX Runtime GPU (CUDA 12), Microsoft's x64 release: the version the Jetson builds from source (setup.yaml

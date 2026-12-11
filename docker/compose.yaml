@@ -19,9 +19,9 @@ services:
       - ROS_DOMAIN_ID=10             # holybro_vio.yaml dds.domain_id: the launches' domain, so a shell here sees them
       - DISPLAY=${DISPLAY}           # rviz2 (config/view.rviz) on the host's screen: xhost +local: on the host first
       - QT_X11_NO_MITSHM=1
-      # CUDA's kernel cache (in the home volume) up to 4 GB: ONNX Runtime 1.22 ships no kernels for
-      # the newest GPUs (Blackwell), so the driver compiles them on the first inference (LET-NET2: ~40 s); kept for
-      # the next runs
+      # CUDA's kernel cache (in the home volume) up to 4 GB: ONNX Runtime 1.22 ships no kernels for GPUs newer than
+      # it (Blackwell), so the driver compiles them for the GPU it finds, at the first inference (LET-NET2: ~40 s);
+      # kept for the next runs on that GPU
       - CUDA_CACHE_MAXSIZE=4294967296
     volumes:
       - home:/home/holybro                      # the agent's build, logs, CUDA's cache: kept across containers

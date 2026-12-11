@@ -1096,6 +1096,16 @@ setup.yaml (read from setup.yaml itself), the CUDA 12.8 runtime with cuDNN 9, an
 release, which `~/onnxruntime` points to. The repository is mounted at `~/holybro_vio` as on the Jetson, so
 setup.yaml and holybro_vio.yaml work unchanged. Ceres is Ubuntu's 2.0, as on the Jetson.
 
+Nothing in it depends on the computer it is built or run on, as long as that is x86-64 with an NVIDIA GPU:
+- No CUDA is compiled (no nvcc). LET-NET2 runs on ONNX Runtime's prebuilt kernels; for GPUs newer than that
+  release (Blackwell) the driver compiles them at the first run (~40 s), and keeps them in `holybro_vio_home`.
+- The workspace and the agent are compiled in the container, on the computer that runs it, with generic flags (no
+  `-march=native`).
+- Fixed versions: the base image by its digest (`osrf/ros:humble-desktop` as of 2026-09-10), CUDA 12.8, cuDNN
+  9.28.1.4, ONNX Runtime 1.22.0: those the branch was built and replayed with ("What has been checked"). The other
+  apt packages (Ubuntu's, ROS's) are the newest at build time: ROS's repository keeps no older ones.
+- The host needs the NVIDIA Container Toolkit and a driver for CUDA 12.8 (570 or newer).
+
 ```bash
 cd ~/holybro_vio
 docker compose -f docker/compose.yaml build        # once
