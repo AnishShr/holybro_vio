@@ -35,7 +35,7 @@ Humble container (x86): "What has been checked", "Not tested / open".
 | `openvins.launch.py` | `openvins_start.py` → `run_subscribe_msckf`; `vio_pose.py`; `gt_pose.py` (`ground_truth:=mocap`); `ros2 bag record` |
 | `letvins.launch.py` | the same with `letvins_start.py` → `let_vins_node` (LET-VINS) |
 | `gnss.launch.py` | `gnss_fix.py`: a UM982 RTK GNSS on the Jetson's USB → `/gps/fix` (gps_msgs/GPSFix) |
-| `replay.launch.py` | the same, fed from a recorded run's bag instead of the camera (`replay_play.py` → `ros2 bag play`); `vio:=` |
+| `replay.launch.py` | the same, fed from a recorded run's bag instead of the camera (`replay_play.py` → `ros2 bag play`); `vio:=`; `pose_view.py`, a window with the path (`view:=true`) |
 | `px4_offboard_tests` | `agent.launch.py` (PX4's uXRCE-DDS agent) and the offboard tests ("Offboard tests") |
 
 - `openvins_start.py` waits for the camera (camera_info, images, IMU, `/tf_static`). It writes
@@ -54,7 +54,8 @@ Humble container (x86): "What has been checked", "Not tested / open".
 - The bag records the VIO poses by default (`record:=poses`). `record:=all` adds the input (images, IMU) for replays
   through either estimator, and `record:=none` records nothing. `gnss:=true` adds `/gps/fix`.
 - `replay.launch.py` runs OpenVINS or LET-VINS again on such a run, with the current settings and at any speed
-  ("Replay a run through the VIO").
+  ("Replay a run through the VIO"). Its window (`pose_view.py`, `view:=true` by default) draws the camera path as it
+  is estimated.
 - No text files are written: what a run produces is in its bag, to replay and view in rviz (`config/view.rviz`) or a
   plotter of your own.
 
@@ -903,7 +904,20 @@ ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1 rate:=
 ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1 run:=flight_1_noise10   # its own name
 ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1 record:=none    # keep nothing
 ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/mocap_hover_1 ground_truth:=mocap
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1 view:=false     # no window
 ```
+
+**The window** (`pose_view.py`, `view:=true`, the default) draws the VIO camera path as it is estimated: the top view
+(x, y in `global`, from where the estimator started, the start as a grey dot and the camera now as a yellow one) and
+the height over the bag's time. With `ground_truth:=mocap` it draws the GT too (thick black). The line above them:
+the pose rate, the time, the camera's position, its distance from the first pose, the path length and VIO - GT. It
+is redrawn every `replay.view_period` s. Closing it ends only the window; the replay goes on.
+- It needs a display: on the Jetson over ssh it says `no display` and ends, and the replay runs as before. On the
+  Jetson's own desktop, use `view:=false` when the replay measures the load: drawing takes CPU time.
+- It runs alone too, e.g. on the laptop (Jazzy, in a shell with the drone's DDS settings, "DDS") during a live run:
+  `python3 ~/holybro_vio/ros2_ws/src/holybro_vio/scripts/pose_view.py --topic /holybro_vio/camera_pose
+  --gt-topic none --label OpenVINS --title flight_1 --period 0.2` (`--gt-topic /holybro_vio/gt_camera_pose` with
+  `ground_truth:=mocap`).
 
 `ground_truth:=mocap` replays the run's mocap pose too, and `gt_pose` places it on the replay's first VIO pose, as in
 a live run. The run must have been recorded with `ground_truth:=mocap` (and `record:=all`); the launch refuses a bag
@@ -949,14 +963,19 @@ ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 vio:=le
 ```
 
 - `--rm`: the container goes when its shell exits. `--user`: the files it writes into the repository are yours.
+- The host's `/etc/passwd` and `/etc/group` are mounted read only, so your uid has its name in the container
+  (the prompt says `you@<container>`, not `I have no name!`), and so do the GPU devices' groups (`render`).
 - More shells in it: `docker exec -it --user "$(id -u):$(id -g)" holybro_vio bash`. Without `--user` (in `run` or
   `exec`) the shell is root: git then refuses the repository (`detected dubious ownership`) and what it writes
   belongs to root. The same message as your own user means the repository belongs to another uid (copied from
   another computer): `sudo chown -R $(id -u):$(id -g) ~/holybro_vio` on the host.
 - The workspace's build and the runs stay in the repository (`ros2_ws/`, `data/`); the agent's build, the logs and
   CUDA's kernel cache in the volume `holybro_vio_home` (`docker volume rm holybro_vio_home` to start over).
-- Docker's own network: a replay's topics stay in the container and don't reach the drone. rviz2 needs
-  `xhost +local:` on the host first.
+- Docker's own network: a replay's topics stay in the container and don't reach the drone.
+- The replay's window (`pose_view.py`) and rviz2 open on the host's screen through `/tmp/.X11-unix`. As your own user
+  (`--user`) the X server lets them in; in a root shell they fail with `couldn't connect to display`. If a shell
+  with your uid still can't open one, run `xhost +si:localuser:$USER` on the host. `$DISPLAY` in the container is
+  the host's when `run` started it: start the container from a terminal on that desktop, not over ssh.
 - `check` says `CUDA NOT found`, `cuDNN headers NOT found` and warns about the RealSense udev rules: expected here.
   The image has CUDA's and cuDNN's runtime libraries, which ONNX Runtime needs; nvcc and the headers are only for
   building ONNX Runtime (the onnxruntime step), which the image doesn't need.

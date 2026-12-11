@@ -6,6 +6,7 @@ today's settings, instead of the camera. On the Jetson, with the camera driver N
   ros2 launch holybro_vio replay.launch.py bag:=... run:=hover_1_noise10 record:=none
   ros2 launch holybro_vio replay.launch.py bag:=... ground_truth:=mocap  # a run recorded with ground_truth:=mocap
   ros2 launch holybro_vio replay.launch.py bag:=... vio:=letvins          # LET-VINS on it (letvins/ in the run folder)
+  ros2 launch holybro_vio replay.launch.py bag:=... view:=false           # no window (on the Jetson: its CPU time)
 
 bag:= is the recorded run's folder or its bag/ folder. The replay is a run of its own: <data_dir>/<run> (default
 <recorded run>_replay_<start time>) holds the YAML used, openvins/ (written from config/openvins/ now, so edits there
@@ -21,6 +22,9 @@ What runs:
                                 later (OpenVINS finishes the images it holds)
   vio_pose                      as live; its clock is /clock (the bag's time): its delay is in the bag's time
                                 (real delay x rate), its Hz per second of the bag's time (15 if OpenVINS keeps up)
+  pose_view                     view:=true (the default): scripts/pose_view.py, a window with the camera path as it is
+                                estimated (top view, height; the GT's too with ground_truth:=mocap), redrawn every
+                                replay.view_period s. Without a display it says so and ends; closing it ends only it
   gt_pose                       with ground_truth:=mocap: as live, from the recorded run's mocap topic (played with
                                 the camera's), placed on the replay's first VIO pose. The run must have been
                                 recorded with ground_truth:=mocap and record:=all (only that keeps the mocap's pose)
@@ -57,6 +61,8 @@ ARGS = [
     ("rate", "1.0", "playback rate: 1.0 as recorded, 0.5 half speed"),
     ("ground_truth", "none", "none | mocap: the recorded mocap pose as the GT camera pose, started at the replay's "
                              "first VIO pose (the run must have it: recorded with ground_truth:=mocap record:=all)"),
+    ("view", "true", "true: a window with the camera path as it is estimated (scripts/pose_view.py; needs a display) "
+                     "| false: none"),
 ]
 RECORD = ("poses", "none")
 # The estimator's features of each update (OpenVINS publishes them only when something subscribes)
@@ -101,7 +107,10 @@ def setup(context):
     if rate <= 0:
         raise RuntimeError("rate:=%s: a number > 0" % LaunchConfiguration("rate").perform(context))
     keep = record != "none"
+    view = common.flag(context, "view")
     common.installed("replay_play.py")  # before anything starts
+    if view:
+        common.installed("pose_view.py")
     common.installed("%s_start.py" % vio)
     if ground_truth == "mocap":
         common.installed("gt_pose.py")
@@ -119,12 +128,20 @@ def setup(context):
         output="screen", emulate_tty=True)
 
     actions = common.dds(cfg, "replay") + [LogInfo(msg="[replay] %s at %gx through %s -> run %s, record %s, camera %s "
-                                                       "(%s), ground truth %s"
+                                                       "(%s), ground truth %s, view %s"
                                                        % (bag, rate, common.LABEL[vio], run_dir, record,
                                                           common.camera_prefix(cfg), cfg[vio]["camera"],
-                                                          ground_truth))]
+                                                          ground_truth, view))]
     actions.append(common.estimator(cfg, vio, run_dir, bag))
     actions.append(common.vio_pose(cfg, run_dir, True, ground_truth, vio))
+    if view:  # before the player, so the window has the path from its first pose
+        actions.append(Node(
+            package="holybro_vio", executable="pose_view.py", name="pose_view",
+            arguments=["--topic", cfg["pose"]["topic"],
+                       "--gt-topic", cfg["ground_truth"]["topic"] if ground_truth == "mocap" else "none",
+                       "--label", common.LABEL[vio], "--title", os.path.basename(run_dir),
+                       "--period", str(replay["view_period"])],
+            output="screen", emulate_tty=True))
     if ground_truth == "mocap":
         actions.append(common.gt_pose(cfg, sim_time=True))
     actions.append(player)

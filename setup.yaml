@@ -37,11 +37,14 @@ apt:
   - ros-humble-gps-msgs              # gps_msgs/GPSFix (gnss_fix.py, the UM982)
   - ros-humble-teleop-twist-keyboard # cmd_vel from a keyboard (px4_offboard_tests teleop, rate_teleop, vel_to_rates)
   - python3-serial                   # pyserial: gnss_fix.py reads the UM982's USB serial port
+  - python3-matplotlib               # pose_view.py: the replay's window (replay.launch.py view:=true)
+  - python3-tk                       # its window toolkit (Tk)
   - git                              # the onnxruntime step clones ONNX Runtime
   - tmux                             # the builds take hours: run them in tmux
 
 # Python modules the scripts and launch files import (check imports them with ROS sourced)
-python_modules: [numpy, yaml, cv2, rclpy, launch, launch_ros, ament_index_python, rosbag2_py, serial, gps_msgs]
+python_modules: [numpy, yaml, cv2, rclpy, launch, launch_ros, ament_index_python, rosbag2_py, serial, gps_msgs,
+                 matplotlib, tkinter]
 
 # The RealSense udev rules: without them the IMU fails with "Permission denied" (apt's ros-humble-librealsense2
 # doesn't install them). check warns if none of these exists

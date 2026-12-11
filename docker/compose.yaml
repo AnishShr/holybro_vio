@@ -27,7 +27,11 @@ services:
       - home:/home/holybro                      # the agent's build, logs, CUDA's cache: kept across containers
       - ..:/home/holybro/holybro_vio             # the repository (its ros2_ws build, data/ for runs and replays)
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
-    deploy:                                     # the GPU: LET-NET2 (letvins.let_device cuda)
+      # the host's users and groups, read only: --user's uid has a name (not "I have no name!"), and so do the groups
+      # the GPU's devices bring (e.g. render), which bash's groups would otherwise warn about
+      - /etc/passwd:/etc/passwd:ro
+      - /etc/group:/etc/group:ro
+    deploy:                                    # the GPU: LET-NET2 (letvins.let_device cuda)
       resources:
         reservations:
           devices:

@@ -111,6 +111,7 @@ replay:
                            # must be discovered first, or its first messages are lost)
   end_wait: 3.0            # [s] after the bag has played, before the launch ends (the estimator finishes what it holds)
   clock: 100               # [Hz] /clock from the bag player: the bag's time, for vio_pose's delay and status period
+  view_period: 0.2         # [s] view:=true: how often pose_view.py's window (the camera path) is redrawn
 
 # ground_truth:=mocap (openvins.launch.py, holybro_vio.launch.py, replay.launch.py): scripts/gt_pose.py turns the
 # mocap's pose of the drone into the camera's pose (the same frame as pose.topic) and places it on the VIO's first

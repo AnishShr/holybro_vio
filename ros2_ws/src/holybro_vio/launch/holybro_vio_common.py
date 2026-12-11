@@ -22,7 +22,7 @@ SCHEMA = {
     "pose": {"topic": str, "period": NUMBER},
     "files": {"data_dir": str, "tmp_dir": str},
     "record": {"storage": str, "max_cache_size": int},
-    "replay": {"start_delay": NUMBER, "end_wait": NUMBER, "clock": NUMBER},
+    "replay": {"start_delay": NUMBER, "end_wait": NUMBER, "clock": NUMBER, "view_period": NUMBER},
     "ground_truth": {"topic": str, "mocap_topic": str, "max_rate": NUMBER, "frame": str, "xyz": list, "rpy": list,
                      "max_age": NUMBER},
     "gnss": {"topic": str, "frame_id": str, "port": str, "baud": int, "reconnect": NUMBER, "send_on_start": list,
@@ -99,8 +99,8 @@ def load(context):
     if not cfg["pose"]["topic"].startswith("/"):
         raise RuntimeError("%s: pose topic %s: an absolute topic name" % (path, cfg["pose"]["topic"]))
     replay = cfg["replay"]
-    if replay["start_delay"] <= 0 or replay["end_wait"] < 0 or replay["clock"] <= 0:
-        raise RuntimeError("%s: replay start_delay and clock must be > 0, end_wait >= 0" % path)
+    if replay["start_delay"] <= 0 or replay["end_wait"] < 0 or replay["clock"] <= 0 or replay["view_period"] <= 0:
+        raise RuntimeError("%s: replay start_delay, clock and view_period must be > 0, end_wait >= 0" % path)
     gt = cfg["ground_truth"]
     for k in ("xyz", "rpy"):
         if len(gt[k]) != 3 or not all(isinstance(v, NUMBER) and not isinstance(v, bool) for v in gt[k]):

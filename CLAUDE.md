@@ -79,7 +79,12 @@ need changes later anyway).
   `apt:` list read from setup.yaml (context = the repo, `Dockerfile.dockerignore` sends only setup.yaml), so Ceres is
   Ubuntu's 2.0 as on the Jetson. HOME /home/holybro (1777, volume `holybro_vio_home`) with `~/onnxruntime` ->
   /opt/onnxruntime, so setup.yaml works unchanged and the onnxruntime step skips; the repo is mounted at
-  `~/holybro_vio`; Docker's bridge network (replays stay off the drone's domain); `--rm --user`.
+  `~/holybro_vio`; Docker's bridge network (replays stay off the drone's domain); `--rm --user`; the host's
+  /etc/passwd and /etc/group mounted read only (the uid and the GPU devices' groups have names). Extra shells:
+  `docker exec --user` (exec ignores run's --user; a root shell makes git refuse the repository).
+- **The replay's window** (`scripts/pose_view.py`, `replay.launch.py view:=true` by default; the user asked for a
+  live pose view, not rviz): top view + height of the VIO camera path (and the GT's), matplotlib TkAgg, redrawn every
+  `replay.view_period`; no display = one line and it ends. Also runs alone on the laptop (Jazzy).
 
 ## Layout
 
@@ -114,7 +119,8 @@ need changes later anyway).
 - DDS: every process the launches start gets `dds.domain_id` / `dds.localhost_only` from the YAML (10, false).
 - Outputs go to bags, never text files: a live run records the VIO poses to `~/holybro_vio/data/<run>/bag` by
   default (`record:=poses`), `record:=all` adds the input, `record:=none` keeps nothing (the estimator's config then
-  goes to `/tmp/holybro_vio/<run>`). Replays are viewed in rviz (`config/view.rviz`) or a plotter reading the bag.
+  goes to `/tmp/holybro_vio/<run>`). Replays are watched in their window (pose_view.py, draws only) and viewed in
+  rviz (`config/view.rviz`) or a plotter reading the bag.
 - Measure the Jetson's load (`top`, `tegrastats`) before raising rates or feature counts; keep per-image work in
   Python out of the loop (vio_pose.py handles poses only).
 - Ground truth (`ground_truth:=mocap`, scripts/gt_pose.py): the VIO runs regardless, but vio_pose.py publishes the
