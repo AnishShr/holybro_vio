@@ -949,6 +949,10 @@ ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 vio:=le
 ```
 
 - `--rm`: the container goes when its shell exits. `--user`: the files it writes into the repository are yours.
+- More shells in it: `docker exec -it --user "$(id -u):$(id -g)" holybro_vio bash`. Without `--user` (in `run` or
+  `exec`) the shell is root: git then refuses the repository (`detected dubious ownership`) and what it writes
+  belongs to root. The same message as your own user means the repository belongs to another uid (copied from
+  another computer): `sudo chown -R $(id -u):$(id -g) ~/holybro_vio` on the host.
 - The workspace's build and the runs stay in the repository (`ros2_ws/`, `data/`); the agent's build, the logs and
   CUDA's kernel cache in the volume `holybro_vio_home` (`docker volume rm holybro_vio_home` to start over).
 - Docker's own network: a replay's topics stay in the container and don't reach the drone. rviz2 needs

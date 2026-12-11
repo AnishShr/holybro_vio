@@ -2,7 +2,7 @@
 # From the repository's root (the NVIDIA Container Toolkit on the host, for the GPU):
 #   build:  docker compose -f docker/compose.yaml build
 #   start:  docker compose -f docker/compose.yaml run --rm --user "$(id -u):$(id -g)" --name holybro_vio holybro_vio
-#   more shells in it:  docker exec -it holybro_vio bash
+#   more shells in it:  docker exec -it --user "$(id -u):$(id -g)" holybro_vio bash   (exec ignores run's --user)
 # Always --rm (the container goes when its shell exits) and --user (files in the repository stay yours).
 # Inside, once (README "Docker"):
 #   ./setup_workspace.py --config setup.yaml sources check onnxruntime agent build
