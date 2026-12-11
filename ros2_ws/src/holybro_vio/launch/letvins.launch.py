@@ -18,8 +18,9 @@ What runs:
                       config folder <run_dir>/letvins/ (vins.yaml, cam0.yaml, cam1.yaml) from config/letvins/
                       (letvins.template), the YAML's letvins section and the camera's factory calibration, then becomes
                       let_vins_node: LET-NET2 is loaded and run once (on letvins.let_device) before it subscribes. Its
-                      end ends the launch. With multiple_thread 1 (the template) the back end solves every second
-                      frame: ~7.5 poses per second from the 15 Hz camera
+                      end ends the launch. With multiple_thread 0 (the template) the back end solves every frame
+                      after the front end: 15 poses per second from the 15 Hz camera if both keep up (1: every second
+                      frame, ~7.5)
   vio_pose            the camera's pose from LET-VINS's IMU pose (/let_vins_estimator/odometry, frame "world") on
                       pose.topic in "global", /tf global -> camera_link, and the status line, as with OpenVINS (no
                       covariance: std "-")

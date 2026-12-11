@@ -343,12 +343,13 @@ ros2 launch holybro_vio holybro_vio.launch.py vio:=letvins run:=bench_let_1
 - let_vins_node loads LET-NET2 and runs it once before it subscribes; wait for `subscribed: IMU ..., images ...`. On
   the laptop that first run took 37 s (CUDA compiling kernels for its GPU, which ONNX Runtime 1.22 has none for); the
   Jetson's build is for its own GPU, so it should be shorter. `vio_pose` says "no pose yet" until then.
-- Then `[vio_pose] 7.5 Hz, ...`: LET-VINS's back end solves every second image of the 15 Hz camera
-  (`multiple_thread 1`), and `std -` (it publishes no covariance).
+- Then `[vio_pose] 15.0 Hz, ...` if LET-VINS keeps up: with `multiple_thread 0` (`config/letvins/vins_settings.yaml`)
+  its front and back end run on every image of the 15 Hz camera, one after the other. `std -`: it publishes no
+  covariance. Fewer Hz with LET-VINS's `images dropped` warnings: it doesn't keep up ("Load").
 - In `tegrastats`, GR3D_FREQ shows the GPU working.
 
 **What to note**, for both:
-- Hz: about 15 (OpenVINS), 7.5 (LET-VINS).
+- Hz: about 15 for both, the camera's rate.
 - delay: steady, not climbing.
 - Warnings that the estimator is slower than the camera: OpenVINS's `[holybro_vio]: the update is slower than the
   camera`, LET-VINS's `images dropped in 5 s: the front end is slower than the camera`.
@@ -1157,8 +1158,10 @@ First check the power mode (`sudo nvpmodel -q`: the highest), then, for OpenVINS
 4. `openvins: camera: infra1` (monocular). This is roughly half the tracking work, but scale then comes from the IMU
    alone.
 
-For LET-VINS: `max_cnt` (150 features) in `config/letvins/vins_settings.yaml`, `letvins: camera: infra1` (mono
-initialises from motion only), and `letvins: front_end: klt` tells whether LET-NET2 or the back end is the slow part.
+For LET-VINS, first `multiple_thread: 1` in `config/letvins/vins_settings.yaml`: the back end then solves every
+second image in its own thread (VINS-Fusion's default), ~7.5 poses per second. Then `max_cnt` (150 features) there,
+`letvins: camera: infra1` (mono initialises from motion only); `letvins: front_end: klt` tells whether LET-NET2 or
+the back end is the slow part.
 
 Try settings on a recorded run first ("Replay a run through the VIO"), and check with the run's bag: the delay of each
 pose (when the bag received it minus its stamp) and the gaps between poses.
@@ -1202,7 +1205,10 @@ pose (when the bag received it minus its stamp) and the gaps between poses.
 **LET-VINS** (`letvins:` in `holybro_vio.yaml`, `config/letvins/vins_settings.yaml`)
 - `front_end: let` (KLT on LET-NET2's feature maps) or `klt` (VINS-Fusion's KLT on the images: a plain VINS-Fusion
   with the same back end, for comparison); `let_device: cuda` or `cpu`; `max_image_queue`.
-- Poses at ~7.5 Hz from the 15 Hz camera (`multiple_thread 1`: the back end solves every second image).
+- `multiple_thread: 0` (`vins_settings.yaml`): the back end solves every image, in the image thread right after the
+  front end, so poses come at the camera's 15 Hz if both fit in one frame time (~66 ms); otherwise images queue and
+  the oldest are dropped (`max_image_queue`). `1` (VINS-Fusion's default): the back end in its own thread on every
+  second image, ~7.5 Hz, less CPU.
 - Its `global` has another yaw than OpenVINS's (~90° apart on `hover_1`: VINS-Fusion's world yaw convention; both
   are arbitrary): compare the two only after a yaw alignment.
 - `vio_pose` publishes its pose in `global` like OpenVINS's; no covariance (`std -`).
@@ -1254,6 +1260,8 @@ on x86-64; the Jetson is aarch64 (ARM), and its own parts are untested ("Not tes
   turned ~-92° in yaw from OpenVINS's. No GT for hover_1, so this says they agree, not which is right.
   LET-VINS: LET-NET2 2 ms per image on that GPU, front end ~14 ms per stereo frame, 15 Hz kept, no drops. LET-NET2's
   first inference took 37 s (CUDA compiling kernels for the laptop's Blackwell GPU); the player waits for it.
+  LET-VINS ran with `multiple_thread 1` then (the back end on every second image: 7.5 Hz); it is 0 now (every image),
+  and these replays haven't been repeated with it.
 - Found and fixed by these runs: `letvins_start.py` wasn't executable (with `--symlink-install` the installed script
   is the source file); px4_offboard_tests' package.xml had been left out.
 - Again with Ubuntu's Ceres 2.0 (the Jetson's apt version, and the Docker image's) instead of 2.1, on a fresh clone

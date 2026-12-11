@@ -23,7 +23,7 @@ and one line per period on the launch's screen, readable over ssh without rviz:
   [vio_pose] 15.0 Hz, delay 48 ms (max 71), camera at (0.12, -0.03, 0.85) m, std 0.02 m, 3.2 m travelled
 
   Hz        poses per second (OpenVINS: one per image it processed, the camera's rate if it keeps up;
-            LET-VINS: one per back-end solve, half the camera's rate with multiple_thread 1)
+            LET-VINS: one per back-end solve, the camera's rate with multiple_thread 0, half of it with 1)
   delay     now minus the newest pose's stamp (the image's capture time on this computer's clock), and the largest
             in the period. If it climbs, the estimator is slower than the camera: see the README (Load). "Now" is the
             node's clock: in a replay (use_sim_time, replay.launch.py) the bag's /clock, so the delay is in the
