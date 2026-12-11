@@ -4,16 +4,16 @@
 # setup_workspace.py, as on the Jetson: sources check onnxruntime agent build (README "Docker").
 #
 # Nothing in it is built for the computer it's built or run on: no CUDA is compiled (no nvcc), and the workspace is
-# compiled later, inside the container, with generic flags. The versions are the ones the branch was built and
-# replayed with: the base image by digest, CUDA 12.8, cuDNN 9.28.1.4 and ONNX Runtime 1.22.0 (x64 GPU release).
-# Ubuntu's OpenCV 4.5 and Ceres 2.0 (setup.yaml's apt list, as on the Jetson). The apt packages of the base's and
-# ROS's repositories come in their newest version at build time: ROS's repository keeps no older ones.
+# compiled later, inside the container, with generic flags. Fixed versions, the ones the branch was built and
+# replayed with: CUDA 12.8, cuDNN 9.28.1.4 and ONNX Runtime 1.22.0 (x64 GPU release). Ubuntu's OpenCV 4.5 and
+# Ceres 2.0 (setup.yaml's apt list, as on the Jetson). The base image and the apt packages of the base's and ROS's
+# repositories come in their newest version at build time: ROS's repository keeps no older ones.
 #
 # Build context: the repository (compose.yaml), of which only setup.yaml is sent (Dockerfile.dockerignore).
 
-# osrf/ros:humble-desktop (amd64) as of 2026-09-10, pinned: the tag moves when OSRF rebuilds it. A newer one:
-# docker buildx imagetools inspect osrf/ros:humble-desktop (its Digest), then rebuild and replay a run to check
-FROM osrf/ros:humble-desktop@sha256:fb07245b32187d74350be25323d8ad2f8ca5c25c325759911a1eff2267a49c1e
+# The base by its tag: the newest Humble desktop at build time (OSRF rebuilds the tag). Docker reuses a base it
+# already has: build --pull fetches the newest.
+FROM osrf/ros:humble-desktop
 
 ENV DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-c"]

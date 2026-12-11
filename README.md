@@ -1102,9 +1102,10 @@ Nothing in it depends on the computer it is built or run on, as long as that is 
   release (Blackwell) the driver compiles them at the first run (~40 s), and keeps them in `holybro_vio_home`.
 - The workspace and the agent are compiled in the container, on the computer that runs it, with generic flags (no
   `-march=native`).
-- Fixed versions: the base image by its digest (`osrf/ros:humble-desktop` as of 2026-09-10), CUDA 12.8, cuDNN
-  9.28.1.4, ONNX Runtime 1.22.0: those the branch was built and replayed with ("What has been checked"). The other
-  apt packages (Ubuntu's, ROS's) are the newest at build time: ROS's repository keeps no older ones.
+- Fixed versions: CUDA 12.8, cuDNN 9.28.1.4, ONNX Runtime 1.22.0: those the branch was built and replayed with
+  ("What has been checked"). The base image (`osrf/ros:humble-desktop`, by its tag) and the apt packages (Ubuntu's,
+  ROS's) are the newest at build time: ROS's repository keeps no older ones. Docker reuses a base image it already
+  has: `docker compose -f docker/compose.yaml build --pull` fetches the newest.
 - The host needs the NVIDIA Container Toolkit and a driver for CUDA 12.8 (570 or newer).
 
 ```bash

@@ -99,9 +99,10 @@ need changes later anyway).
 - **Docker** (the user: a Dockerfile so the image can be built elsewhere): `docker/Dockerfile` +
   `docker/compose.yaml` (README "Docker"), x86-64 + NVIDIA only. Machine-independent (the user, 2026-12-11): no
   machine-specific compile in it (no nvcc; workspace built in the container, generic flags), no laptop references;
-  pinned = vio_humble's tested versions: base `osrf/ros:humble-desktop@sha256:fb07245b...` (its 11 layers = vio_humble's
-  base), CUDA 12.8 libs + cuDNN 9.28.1.4-1 by apt version, ORT 1.22.0 x64 GPU at /opt/onnxruntime; ROS/Ubuntu apt
-  packages float (packages.ros.org keeps no old versions). No SuperVINS parts; the apt layer installs setup.yaml's
+  base `osrf/ros:humble-desktop` by its tag, not pinned (the user, 2026-12-11: a Jetson image would have another
+  base anyway; vio_humble's tested base was digest fb07245b...); pinned = vio_humble's tested versions: CUDA 12.8
+  libs + cuDNN 9.28.1.4-1 by apt version, ORT 1.22.0 x64 GPU at /opt/onnxruntime; ROS/Ubuntu apt packages float
+  (packages.ros.org keeps no old versions). No SuperVINS parts; the apt layer installs setup.yaml's
   `apt:` list read from setup.yaml (context = the repo, `Dockerfile.dockerignore` sends only setup.yaml), so Ceres is
   Ubuntu's 2.0 as on the Jetson. HOME /home/holybro (1777, volume `holybro_vio_home`) with `~/onnxruntime` ->
   /opt/onnxruntime, so setup.yaml works unchanged and the onnxruntime step skips; the repo is mounted at
