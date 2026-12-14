@@ -1,0 +1,16 @@
+# agent.launch.py in SITL: PX4 v1.17.0's simulator (make px4_sitl gz_x500) on an x86 computer, this agent in the
+# Docker image (README "Offboard tests in SITL"). The X650's settings are agent.yaml. Every key is required.
+# The ROS 2 domain is PX4's UXRCE_DDS_DOM_ID, which v1.17's SITL sets from the ROS_DOMAIN_ID that make ran with
+# (ROS_DOMAIN_ID=10 make ...: the container's shells are on 10). jetson_x650, new: not run in SITL yet.
+agent:
+  executable: ~/microxrcedds_agent/bin/MicroXRCEAgent   # setup.yaml agent.root + bin/
+  library_path: ~/microxrcedds_agent/lib                # its own Fast-DDS 2.14 (not ROS's), put first on LD_LIBRARY_PATH
+  # udp4: PX4's SITL sends to 127.0.0.1 (its UXRCE_DDS_AG_IP default) port 8888 (PX4_UXRCE_DDS_PORT unset). On the
+  #   host that is the host's own loopback: the container is started with -p 127.0.0.1:8888:8888/udp, which forwards
+  #   it here
+  transport: udp4
+  udp_port: 8888                  # (udp4) PX4 SITL's port
+  jetson_address: 127.0.0.1       # (udp4) the address PX4 sends to; the container has it too (lo), so no warning
+  serial_device: /dev/ttyTHS1     # (serial) not used in SITL; the key is required
+  baudrate: 921600                # (serial) not used in SITL
+  verbosity: 4                    # -v: 4 = each session, participant, topic created (PX4 connecting); 6 = every message

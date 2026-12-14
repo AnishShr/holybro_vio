@@ -18,7 +18,9 @@ allowed distance, timeouts) is in the YAML file (default: this package's config/
     python3 hover_and_move.py --config hover_and_move.yaml -w 0.5 0 -w 0 0                   # there and back
     python3 hover_and_move.py --config hover_and_move.yaml -w 0.5 0 -w 0.5 0.5 -w 0 0.5 -w 0 0  # square
     ... --dry-run    checks telemetry and prints the waypoints in local NED; sends nothing
-    ros2 run px4_offboard_tests hover_and_move --config hover_and_move.yaml -w 0.5 0     # installed
+    ros2 run px4_offboard_tests hover_and_move -w 0.5 0     # installed: the package's config/hover_and_move.yaml
+
+--config is a path (relative to the current directory), not looked up in the package's config folder.
 
 Runs as a lone file, without this package installed: only px4_msgs (release/1.17) must be sourced, and --config
 is then required.

@@ -82,7 +82,8 @@ Humble container (x86): "What has been checked", "Not tested / open".
   port) and `patches/letvins_jetson.patch` (camera_models as an ament package, the ONNX Runtime path + RPATH, no
   result file, `publish_tf`/`publish_path`/`max_image_queue`).
 - `ros2_ws/src/px4_msgs`: git submodule, PX4/px4_msgs `release/1.17` (the firmware must be v1.17).
-- `ros2_ws/src/px4_offboard_tests`: the offboard tests with the X650's configs and `agent.launch.py`.
+- `ros2_ws/src/px4_offboard_tests`: the offboard tests with the X650's configs, their SITL copies (`*_sitl.yaml`,
+  "Offboard tests in SITL") and `agent.launch.py`.
 - `third_party/Micro-XRCE-DDS-Agent`: git submodule, eProsima v2.4.3, built outside the workspace (the `agent` step).
 - `setup.yaml` + `setup_workspace.py`: the setup steps `sources | sync | check | onnxruntime | agent | build`, with
   `--dry-run`.
@@ -252,7 +253,8 @@ normalized hover thrust; rate_manual's keyboard rate_keys starts its thrust ther
    and in `keys.hover_thrust` of `rate_manual.yaml` (px4_offboard_tests' `config/`).
 
 In SITL a value 0.14 too low made the drone sink 0.31 m after the handover; `rate_hover_test` prints the mean thrust
-of each segment: if the hover's differs, use that.
+of each segment: if the hover's differs, use that. SITL has its own configs, with the simulated drone's value
+("Offboard tests in SITL").
 
 ## Testing on the X650, step by step
 
@@ -459,13 +461,14 @@ isn't dangerous with the RC as backup, but it ends the test.
 
 Outdoors on the GPS ("PX4"): powered on at the take-off spot, the local position valid. Every terminal:
 `source ~/holybro_vio/ros2_ws/install/setup.bash && export ROS_DOMAIN_ID=10`, the agent running.
-Each tool has `dry_run:=true` (sends nothing to PX4: telemetry, plan); the rate tools also `monitor:=true` (the
-controller's output on the live state, props off, for hand tests).
+Each tool has `dry_run:=true` (sends nothing to PX4: telemetry, plan; hover_and_move, without a launch file:
+`--dry-run`); the rate tools also `monitor:=true` (the controller's output on the live state, props off, for hand
+tests). Fly each one in SITL first ("Offboard tests in SITL").
 
 | order | tool | flies | launch | keys |
 |---|---|---|---|---|
 | 1 | `hover_test` | Offboard take-off to 1 m, hover, land; PX4's position control | `hover_test.launch.py` | |
-| 2 | `hover_and_move` | the same plus waypoints from the command line | `ros2 run px4_offboard_tests hover_and_move --config hover_and_move.yaml -w 0.5 0 -w 0 0` | |
+| 2 | `hover_and_move` | the same plus waypoints from the command line | `ros2 run px4_offboard_tests hover_and_move -w 0.5 0 -w 0 0` (the package's `hover_and_move.yaml`; `--config` takes a path) | |
 | 3 | `teleop` | cmd_vel → PX4 velocity setpoints (you take off and switch to Offboard) | `teleop.launch.py` | `teleop_twist_keyboard` |
 | 4 | `rate_hover_test` | take-off by PX4, then body rates + thrust from this package's controller: hover and steps, hand back, land | `rate_hover_test.launch.py` | |
 | 5 | `rate_teleop` | the same take-off, then cmd_vel through the rate controller | `rate_teleop.launch.py` | `twist_keys --config rate_teleop.yaml` or `teleop_twist_keyboard` |
@@ -1127,7 +1130,8 @@ ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1 vio:=l
   another computer): `sudo chown -R $(id -u):$(id -g) ~/holybro_vio` on the host.
 - The workspace's build and the runs stay in the repository (`ros2_ws/`, `data/`); the agent's build, the logs and
   CUDA's kernel cache in the volume `holybro_vio_home` (`docker volume rm holybro_vio_home` to start over).
-- Docker's own network: a replay's topics stay in the container and don't reach the drone.
+- Docker's own network: a replay's topics stay in the container and don't reach the drone. SITL forwards only PX4's
+  uXRCE-DDS port into it ("Offboard tests in SITL").
 - The replay's window (`pose_view.py`) and rviz2 open on the host's screen through `/tmp/.X11-unix`. As your own user
   (`--user`) the X server lets them in; in a root shell they fail with `couldn't connect to display`. If a shell
   with your uid still can't open one, run `xhost +si:localuser:$USER` on the host. `$DISPLAY` in the container is
@@ -1136,6 +1140,105 @@ ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1 vio:=l
   The image has CUDA's and cuDNN's runtime libraries, which ONNX Runtime needs; nvcc and the headers are only for
   building ONNX Runtime (the onnxruntime step), which the image doesn't need.
 - x86 only. On the Jetson everything runs natively.
+
+## Offboard tests in SITL (x86, the Docker image)
+
+Each offboard test can fly in PX4's simulator before it flies on the X650: PX4 v1.17.0's SITL with Gazebo
+(`gz_x500`) on the host of an x86 computer, the agent and the tests in the Docker image ("Docker"). The split is the
+X650's: PX4 on one side, Humble with the agent and the tests on the other, joined by uXRCE-DDS over UDP 8888. Only
+that port goes into the container: the tests' DDS stays in Docker's network, so their `/fmu/in/...` can't reach a
+drone on the same network.
+
+**The host, once:** PX4 v1.17.0 (the version px4_msgs release/1.17 matches: the `_v1` topic names) and Gazebo
+Harmonic, which PX4's setup script installs (`gz sim --version`; `gz_x500` doesn't run on Gazebo Classic). And
+QGroundControl: SITL has no RC, so QGC takes off, switches to Offboard and lands where a tool leaves that to you
+(PX4's shell can too: `commander takeoff`, `commander mode offboard`, `commander land`).
+
+```bash
+git clone --recursive -b v1.17.0 https://github.com/PX4/PX4-Autopilot.git ~/PX4-Autopilot
+bash ~/PX4-Autopilot/Tools/setup/ubuntu.sh
+```
+
+**The container, once:** the `agent` step ("Docker"), and after pulling the SITL configs a `build`, which installs
+them (`./setup_workspace.py --config setup.yaml agent build`).
+
+**Each session:**
+
+```bash
+# host, terminal 1: PX4 and Gazebo; the terminal becomes PX4's shell (pxh>)
+cd ~/PX4-Autopilot && ROS_DOMAIN_ID=10 make px4_sitl gz_x500
+# host: QGroundControl (it connects by itself)
+# host, terminal 2: the container, with PX4's port forwarded into it
+cd ~/holybro_vio
+docker compose -f docker/compose.yaml run --rm --user "$(id -u):$(id -g)" -p 127.0.0.1:8888:8888/udp \
+  --name holybro_vio holybro_vio
+source ros2_ws/install/setup.bash
+ros2 launch px4_offboard_tests agent.launch.py config:=agent_sitl.yaml   # "session established", then the topics
+# more shells: docker exec -it --user "$(id -u):$(id -g)" holybro_vio bash, then source ros2_ws/install/setup.bash
+ros2 topic echo --once /fmu/out/vehicle_status_v1
+```
+
+- `ROS_DOMAIN_ID=10` on `make`: v1.17's SITL sets `UXRCE_DDS_DOM_ID` from it at every start (0 without it), and the
+  container's shells are on 10 (compose.yaml). Without it the agent connects, but no shell sees `/fmu/...`.
+- PX4's SITL sends to 127.0.0.1:8888 (its `UXRCE_DDS_AG_IP` default). `-p 127.0.0.1:8888:8888/udp` forwards that port
+  of the host, for the host itself only, into the container. `agent_sitl.yaml` is `agent.yaml` with that address.
+- If the agent never logs "session established" (the agent through Docker's forwarding hasn't been tried), start the
+  container on the host's network instead, with another ROS 2 domain on both sides, so that the tests' topics can't
+  reach a drone on the computer's network: `ROS_DOMAIN_ID=42 make px4_sitl gz_x500`, and
+
+  ```bash
+  docker run --rm -it --user "$(id -u):$(id -g)" --network host -e ROS_DOMAIN_ID=42 -e DISPLAY -e QT_X11_NO_MITSHM=1 \
+    -v holybro_vio_home:/home/holybro -v "$PWD":/home/holybro/holybro_vio -v /tmp/.X11-unix:/tmp/.X11-unix:rw \
+    -v /etc/passwd:/etc/passwd:ro -v /etc/group:/etc/group:ro --name holybro_vio holybro_vio_humble bash
+  ```
+
+- Gazebo slower than real time (its real-time factor below 1): the tools' timeouts are wall-clock (take-off 15 s)
+  and can trip. `HEADLESS=1 make px4_sitl gz_x500` runs it without Gazebo's window.
+- gz_x500 sets `NAV_DLL_ACT` 2: if QGC closes during a flight, PX4 flies Return.
+
+**The configs.** hover_test, hover_and_move and teleop fly with their X650 configs: nothing in them is the X650's
+own. The agent and the rate tools have SITL copies in px4_offboard_tests' `config/`: `agent_sitl.yaml` (PX4 at
+127.0.0.1), and `rate_hover_test_sitl.yaml`, `rate_teleop_sitl.yaml`, `vel_to_rates_sitl.yaml`,
+`rate_manual_sitl.yaml`, which hold gz_x500's hover thrust. Otherwise each is the same as its X650 file: a change to
+one goes into both.
+
+**gz_x500's hover thrust**, once, before the rate tools (they refuse `SET-ME`), as "Hover thrust" does on the X650:
+
+1. In `pxh>`: `param set MIS_TAKEOFF_ALT 1.5` (QGC's take-off climbs to it), then take off from QGC and let it hover
+   ~30 s.
+2. In `pxh>`: `listener hover_thrust_estimate`, its `hover_thrust`. PX4 starts from gz_x500's `MPC_THR_HOVER` 0.60.
+   Land.
+3. Put it in `controller.params.hover_thrust` of `rate_hover_test_sitl.yaml`, `rate_teleop_sitl.yaml` and
+   `vel_to_rates_sitl.yaml`, and in `keys.hover_thrust` of `rate_manual_sitl.yaml`
+   (`ros2_ws/src/px4_offboard_tests/config/`). The build links the installed configs to these files
+   (`--symlink-install`): no build needed after an edit.
+
+**Flying them:** the order of "Offboard tests", each one first with `dry_run:=true` (hover_and_move: `--dry-run`).
+Every shell in the container: `source ros2_ws/install/setup.bash`.
+
+| order | tool | in SITL |
+|---|---|---|
+| 1 | `hover_test` | `ros2 launch px4_offboard_tests hover_test.launch.py` |
+| 2 | `hover_and_move` | `ros2 run px4_offboard_tests hover_and_move -w 0.5 0 -w 0 0` |
+| 3 | `teleop` | take off from QGC; `teleop.launch.py`; `ros2 run teleop_twist_keyboard teleop_twist_keyboard`; QGC: Offboard |
+| 4 | `rate_hover_test` | `rate_hover_test.launch.py config:=rate_hover_test_sitl.yaml` |
+| 5 | `rate_teleop` | `rate_teleop.launch.py config:=rate_teleop_sitl.yaml`; `ros2 run px4_offboard_tests twist_keys --config rate_teleop_sitl.yaml` |
+| 6 | `vel_to_rates` | take off from QGC; `vel_to_rates.launch.py config:=vel_to_rates_sitl.yaml`; `twist_keys --config vel_to_rates_sitl.yaml`; QGC: Offboard; land from QGC |
+| 7 | `rate_manual` | `rate_manual.launch.py config:=rate_manual_sitl.yaml`; `ros2 run px4_offboard_tests rate_keys --config rate_manual_sitl.yaml` |
+
+`twist_keys` reads the X11 key state: the container uses the host's screen ("Docker": `$DISPLAY`, `xhost`).
+
+**Worth trying here first, not on the X650:**
+- The keyboard stopped (Ctrl-C) in flight: teleop, rate_teleop and vel_to_rates brake and hold after
+  `cmd_vel.timeout_s`; rate_manual aborts after 0.3 s.
+- The agent stopped (Ctrl-C) in flight: the tool reports its telemetry lost (`timeouts_s.telemetry`) and PX4 takes
+  its Offboard-loss failsafe. SITL has no RC, so what PX4 does then isn't what the X650 does (`COM_OBL_RC_ACT`, "PX4").
+- rate_teleop and rate_manual flown to the fence (4 m) and out of the height band (0.5-3.0 m): the tool aborts and
+  hands back to PX4.
+- rate_hover_test's mean thrust per segment against `hover_thrust`.
+
+**What SITL doesn't check:** the link to the Pixhawk (the baseboard's Ethernet) and the agent on the Jetson, the
+X650's dynamics and hover thrust, the GPS's wander (SITL's barely wanders), the Jetson's load with the VIO running.
 
 ## Load: if the Jetson can't keep up
 
@@ -1302,4 +1405,6 @@ on x86-64; the Jetson is aarch64 (ARM), and its own parts are untested ("Not tes
   GT (`/holybro_vio/gt_camera_pose`, a replay's); PX4's is drawn only by the window.
 - Feeding the VIO to PX4 (`/fmu/in/vehicle_visual_odometry`): not needed while PX4 flies on its GPS; only for
   flights without GPS (indoors).
+- The offboard tests in SITL ("Offboard tests in SITL"): not flown with this branch; the agent through Docker's port
+  forwarding (`-p 127.0.0.1:8888:8888/udp`) and gz_x500's hover thrust are untried.
 - Loop closure.

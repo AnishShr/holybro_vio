@@ -14,8 +14,8 @@ branch is for the X650 + Jetson Orin Nano only: no other drone or companion in i
 Written; nothing has run on the X650 or on a Jetson. Built and replayed in the laptop's vio_humble container (x86-64)
 with Ceres 2.1 and again with Ubuntu's 2.0 (README "What has been checked"). The Jetson is aarch64: the ONNX Runtime
 build from source, JetPack's CUDA/cuDNN paths, arm64 apt packages and librealsense on arm64 are unchecked. The Docker
-image (`docker/`) is x86-64 only and hasn't been built (the user: they leave building it; things on the Jetson will
-need changes later anyway).
+image (`docker/`) is x86-64 only; the user built it on another x86 computer and it works there (2026-12-14). The
+offboard tests in SITL on that computer (README "Offboard tests in SITL"): written 2026-12-14, not run.
 
 ## Platform
 
@@ -61,7 +61,14 @@ need changes later anyway).
   manual/keys, vel_to_rates (from `~/px4_ros_uxrce_dds_ws`, flown there in SITL), X650 configs with v1.17 topics and
   open-field heights; `hover_thrust: SET-ME` in the rate configs makes the rate tools refuse until the X650's is
   measured (README "Hover thrust"). Its long design notes stay in the source package's CLAUDE.md. Needs
-  `ROS_DOMAIN_ID=10` in the shell.
+  `ROS_DOMAIN_ID=10` in the shell. hover_and_move's `--config` is a path (cwd), not looked up in the package.
+- **SITL** (the user, 2026-12-14; README "Offboard tests in SITL"): PX4 v1.17.0 `gz_x500` native on the x86 host
+  (`ROS_DOMAIN_ID=10 make px4_sitl gz_x500`: v1.17's SITL rcS sets `UXRCE_DDS_DOM_ID` from it; it sends to
+  127.0.0.1:8888); the agent and the tests in the Docker image started with `-p 127.0.0.1:8888:8888/udp`, so DDS
+  stays in Docker's network (fallback: `docker run --network host` with another domain on both sides).
+  `config/*_sitl.yaml`: `agent_sitl.yaml` (`jetson_address` 127.0.0.1) and the four rate tools' copies with
+  gz_x500's own `hover_thrust: SET-ME`; otherwise identical to the X650 files: a change to one goes into both.
+  hover_test, hover_and_move, teleop fly their X650 configs in SITL.
 - **Mocap** (replays only, `ground_truth:=mocap`; live runs just record `ground_truth.mocap_topic` when it comes):
   rigid body `holybro_x650` (to be created in Motive with `camera_link`'s axes;
   `rigid_body` in tools/mocap_laptop.yaml, `ground_truth.mocap_topic` in holybro_vio.yaml). The laptop's client
