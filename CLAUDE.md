@@ -9,13 +9,41 @@ and the offboard tests. `replay.launch.py` runs either estimator again on a reco
 (PX4's or the mocap's, any topic of that type). User docs: `README.md` (the only one). The user (2026-12-10): this
 branch is for the X650 + Jetson Orin Nano only: no other drone or companion in its files.
 
-## Status (2026-12-10)
+## Status (2026-12-14)
 
 Written; nothing has run on the X650 or on a Jetson. Built and replayed in the laptop's vio_humble container (x86-64)
 with Ceres 2.1 and again with Ubuntu's 2.0 (README "What has been checked"). The Jetson is aarch64: the ONNX Runtime
 build from source, JetPack's CUDA/cuDNN paths, arm64 apt packages and librealsense on arm64 are unchecked. The Docker
 image (`docker/`) is x86-64 only; the user built it on another x86 computer and it works there (2026-12-14). The
-offboard tests in SITL on that computer (README "Offboard tests in SITL"): written 2026-12-14, not run.
+offboard tests in SITL on that computer (README "Offboard tests in SITL"): pushed e420518 2026-12-14, not run; the
+user validates them by the stages below.
+
+## SITL validation (given to the user 2026-12-14, results pending)
+
+In order, each stage only after the one before passes; each separates one link of the chain:
+0. **Install**: `git pull`; in the container `./setup_workspace.py --config setup.yaml build`;
+   `ros2_ws/install/px4_offboard_tests/share/px4_offboard_tests/config` lists the five `*_sitl.yaml`.
+1. **PX4 alone**: `ROS_DOMAIN_ID=10 make px4_sitl gz_x500` → x500 in Gazebo, `pxh>`; `param show UXRCE_DDS_DOM_ID`
+   = 10; QGC "Ready to fly" (`commander check` in `pxh>` if it won't arm).
+2. **PX4 → agent** (the untested part: uXRCE-DDS through Docker's `-p 127.0.0.1:8888:8888/udp`):
+   `agent.launch.py config:=agent_sitl.yaml dry_run:=true` (no address warning), then for real → "session
+   established" + topics created; another shell: `ros2 topic list | grep fmu` (`_v1` names), `ros2 topic hz
+   /fmu/out/vehicle_local_position_v1`, `xy_valid`/`z_valid` true. Isolation: the host's
+   `ROS_DOMAIN_ID=10 ros2 topic list` shows no `/fmu`. No session within ~10 s → the README's host-network
+   fallback (domain 42 both sides); if that is what works, make it the documented default.
+3. **The tools**, each `dry_run:=true` first (hover_and_move `--dry-run`: telemetry + plan, QGC stays disarmed):
+   hover_test (arm, Offboard, 1.0 m, hold 3 s, land, disarm, no error); hover_and_move `-w 0.5 0 -w 0 0` (there and
+   back, lands at the start); teleop (QGC take-off + Offboard, keys move it, keyboard Ctrl-C → brake and hold
+   within 0.8 s); measure gz_x500's hover thrust (README steps) into the four `_sitl` files; rate_hover_test (all
+   steps, no abort, hands back, lands; hover segment's mean thrust ≈ `hover_thrust`, else use the printed one and
+   rerun); rate_teleop + twist_keys (numpad flies, letting go holds); vel_to_rates + twist_keys (active only in
+   Offboard, `x` → Hold); rate_manual + rate_keys (p, q, r, T respond, `h` → hover thrust).
+4. **Failures** (README "Worth trying here first"): keyboard stopped, agent stopped, rate_teleop / rate_manual past
+   the 4 m fence and out of the 0.5-3.0 m band → the tool's own brake-and-hold or abort-and-hand-back, the drone
+   held or landed.
+
+The user reports back: the agent's first lines (or its silence), each tool's last lines, and the rate tools' PX4
+logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied to `~/holybro_vio/data/sitl/` to plot.
 
 ## Platform
 
