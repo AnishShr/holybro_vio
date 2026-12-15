@@ -53,7 +53,9 @@ keyboard). p, q, r and T stay yours; while PX4 flies rates only rate_keys adds d
                height
     level      on an axis with no rate of yours (sticky: that axis at 0, e.g. after c; pulse: release_s after its last
                pulse), roll / pitch go back to level: P on the attitude error (level_p, as AngleMode). An axis with
-               your rate on gets your rate as it is (held: an axis is free once its key is up)
+               your rate on gets your rate (held: an axis is free once its key is up), kept within +-tilt_max_deg:
+               near the limit the rate fades (at most level_p x the angle left), so holding a key settles the
+               tilt at the limit instead of rolling on (the user, 2026-12-15: roll / pitch overshot, yaw didn't)
     brake      (with level) the free axes lean against the horizontal speed instead of level: brake_p (m/s^2)/(m/s),
                at most brake_tilt_max_deg, so a released drone stops. No position hold: it stops where it is
 Let go of everything (c, h) and the drone levels, stops and stays near its height. Not with angle mode (level /
@@ -582,12 +584,15 @@ class Damping:
         self.brake_p = d.positive('brake_p')
         self.brake_tilt_max = math.radians(d.positive('brake_tilt_max_deg'))
         self.release_s = d.not_negative('release_s')
+        self.tilt_max = math.radians(d.positive('tilt_max_deg'))
         if self.brake and not self.level:
             d.fail(('brake',), 'needs level: true (the brake leans the drone through the levelling loop)')
         if self.level_rate_max > math.radians(o.positive('rate_max_dps', 'roll_pitch')):
             d.fail(('level_rate_max_dps',), 'must not exceed output_limits.rate_max_dps.roll_pitch')
         if math.degrees(self.brake_tilt_max) >= abort.positive('tilt_deg'):
             d.fail(('brake_tilt_max_deg',), 'must be below abort.tilt_deg')
+        if math.degrees(math.hypot(self.tilt_max, self.tilt_max)) >= abort.positive('tilt_deg'):
+            d.fail(('tilt_max_deg',), 'too large: roll and pitch both at it must tilt less than abort.tilt_deg')
         self.hover, self.thrust_min, self.thrust_max = hover, thrust_min, thrust_max
 
     @property
@@ -617,16 +622,25 @@ class Damping:
         return math.atan2(right, G), -math.atan2(forward, G)       # right side down / nose down accelerate there
 
     def rates(self, q, lpos, yours, free) -> tuple:
-        """p, q [rad/s]: yours where you set a rate; on a free axis P on the attitude error to the lean target (as
-        AngleMode; the busy axis's target is its current angle, so only the free axis is corrected)."""
+        """p, q [rad/s]: on a free axis P on the attitude error to the lean target (as AngleMode; the busy axis's
+        target is its current angle, so only the free axis is corrected). On a busy axis yours, kept within
+        +-tilt_max_deg: the rate toward the limit fades as the angle nears it (at most level_p x the angle left), so
+        the angle settles at the limit without overshoot, and past it the drone is turned back."""
         roll, pitch = roll_pitch_of(q)
         lean = self.lean(lpos, q)
         q_sp = q_from_euler(lean[0] if free[0] else roll, lean[1] if free[1] else pitch, heading_of(q))
         qe = q_mul(q_conj(q), q_sp)
         if qe[0] < 0.0:
             qe = tuple(-v for v in qe)
-        return tuple(clamp(2.0 * self.level_p * qe[i + 1], -self.level_rate_max, self.level_rate_max) if free[i]
-                     else yours[i] for i in (0, 1))
+        out = []
+        for i, angle in ((0, roll), (1, pitch)):
+            if free[i]:
+                out.append(clamp(2.0 * self.level_p * qe[i + 1], -self.level_rate_max, self.level_rate_max))
+            else:
+                lo = self.level_p * (-self.tilt_max - angle)
+                hi = self.level_p * (self.tilt_max - angle)
+                out.append(clamp(yours[i], lo, hi))
+        return tuple(out)
 
     def text(self, free, thrust: float) -> str:
         parts = []

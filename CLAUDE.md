@@ -106,10 +106,11 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
   continuous p, q, r, T proved unflyable): T_out = (T - hover up/(g tau)) / cos tilt; free roll / pitch axes
   (held: key up; sticky: 0 steps; pulse: release_s after the last pulse) get level_p on the error to level or,
   with brake, to a lean of -brake_p v (body forward / right, at most brake_tilt_max); busy axes pass your
-  rate. Conflicts refused: level/brake + angle_mode, vertical + height_hold, brake without level. All holds:
-  KeyState.command() checks PX4's data
-  (`keys.telemetry_max_age_s`) and vehicle_control_mode first, sends nothing otherwise (so rate_manual doesn't hand
-  over, or hands back). On the X650: rate_keys on the Jetson over ssh, not the laptop.
+  rate within +-tilt_max_deg 10 (clamped to level_p x (limit -+ angle): settles at the limit, no overshoot; the
+  user: roll / pitch overshot vs yaw). Conflicts refused: level/brake + angle_mode, vertical + height_hold,
+  brake without level. All holds: KeyState.command() checks PX4's data (`keys.telemetry_max_age_s`) and
+  vehicle_control_mode first, sends nothing otherwise (so rate_manual doesn't hand over, or hands back). On the
+  X650: rate_keys on the Jetson over ssh, not the laptop.
   Its long design notes stay in the source package's CLAUDE.md. Needs `ROS_DOMAIN_ID=10` in the shell.
   hover_and_move's `--config` is a path (cwd), not looked up in the package.
 - **SITL** (the user, 2026-12-14; README "Offboard tests in SITL"): PX4 v1.17.0 `gz_x500` native on the x86 host
