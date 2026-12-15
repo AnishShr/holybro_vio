@@ -86,12 +86,12 @@ keys:
   pulse_s: 0.1              # one press = this long at that rate: 3 deg roll / pitch, 4.5 deg yaw per tap
   rates: pulse              # pulse: a rate key turns rate_dps for pulse_s, then 0. sticky: it steps that rate by
                             # rate_step_dps and the rate stays on until c (rate_manual_continuous_sitl.yaml)
-  rate_step_dps: {roll_pitch: 3.0, yaw: 10.0}   # (rates: sticky) one press
+  rate_step_dps: {roll_pitch: 0.5, yaw: 2.0}    # (rates: sticky) one press; a held key repeats
   telemetry_max_age_s: 0.2  # height hold / angle mode: PX4's attitude (and local position, for the height hold)
                             # older than this = rate_keys sends nothing, so rate_manual hands back after
                             # rate_input.timeout_s. On the X650 run rate_keys on the Jetson (ssh): the loops
                             # then don't wait on the Wi-Fi
-  hover_thrust: 0.72878     # gz_x500's hover thrust, as in rate_hover_test_sitl.yaml (README "Offboard tests in
+  hover_thrust: 0.7283      # gz_x500's hover thrust, as in rate_hover_test_sitl.yaml (README "Offboard tests in
                             # SITL"): T before the handover and the height hold's feed-forward (hold off: T at
                             # start and on h). Not a number = rate_keys refuses to start
   thrust_step: 0.01         # height hold off: one i / k = T +- this (9.81 * 0.01 / hover_thrust m/s^2, 0.13 at 0.74)

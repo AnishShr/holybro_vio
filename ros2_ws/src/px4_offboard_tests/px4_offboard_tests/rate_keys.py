@@ -66,12 +66,12 @@ It holds the tilt you set, not the position: speed the drone has stays until you
 
 The status line (keys.status_hz) shows what is being sent and, from PX4, what the drone does. Display only: it
 doesn't change the commands.
-    T 0.729 p+0.00 q+0.00 r+0.00 | hold 1.50 m | level | roll -0.2 pitch +0.1 | h 1.49 up -0.01 xy 0.06
-    T thrust, p q r rad/s | the height hold: "hold <m>" the held height, "climb <m/s>" your climb rate | angle
-    mode: "level" or the target "roll <deg> pitch <deg>" | ("holds wait": PX4 isn't flying rates only yet) | roll
-    pitch deg | h height above PX4's local origin (the start spot) m, up vertical speed m/s (+ climbing), xy
-    horizontal speed m/s. "--" = no PX4 data in the last 0.5 s. "NOT SENDING (<why>)" in front: a hold's PX4 data is
-    missing or too old.
+    T 0.7283 p+0.0 q+0.0 r+0.0 | hold 1.50 m | level | roll -0.2 pitch +0.1 | h 1.49 up -0.01 xy 0.06
+    T thrust, p q r deg/s (what is sent) | the height hold: "hold <m>" the held height, "climb <m/s>" your climb
+    rate | angle mode: "level" or the target "roll <deg> pitch <deg>" | ("holds wait": PX4 isn't flying rates only
+    yet) | roll pitch deg | h height above PX4's local origin (the start spot) m, up vertical speed m/s (+ climbing),
+    xy horizontal speed m/s. "--" = no PX4 data in the last 0.5 s. "NOT SENDING (<why>)" in front: a hold's PX4 data
+    is missing or too old.
 """
 
 import argparse
@@ -215,6 +215,7 @@ class KeyState:
         self.thrust = self.hover
         self.rate = [0.0, 0.0, 0.0]        # per axis (p, q, r): the pulse rate, or (sticky) the rate that is on
         self.until = [0.0, 0.0, 0.0]       # the pulse end per axis (monotonic seconds; pulse only)
+        self.steps = [0, 0, 0]             # (sticky) the rate per axis in rate_step_dps steps
         self.pulses = {'pitch_down': (1, -1.0), 'pitch_up': (1, +1.0), 'roll_left': (0, -1.0),
                        'roll_right': (0, +1.0), 'yaw_left': (2, -1.0), 'yaw_right': (2, +1.0)}
 
@@ -252,7 +253,7 @@ class KeyState:
         else:
             height = f'{k["thrust_up"]}/{k["thrust_down"]} thrust up/down  {k["hover_thrust"]} hover thrust'
         holds = [name for name, on in (('height hold', self.hold.enabled), ('angle mode', self.angle.enabled)) if on]
-        status = 'T, p q r rad/s | ' + ''.join(f'{name} | ' for name in holds)
+        status = 'T, p q r deg/s | ' + ''.join(f'{name} | ' for name in holds)
         yaw = 'yaw rate' if self.sticky else 'yaw'
         return (f'rate_keys: {tilt}  {k["yaw_left"]}/{k["yaw_right"]} {yaw}\n'
                 f'           {height}  {stop}  {k["land"]} end + land  Ctrl-C quit\n'
@@ -265,9 +266,11 @@ class KeyState:
             self.angle.key(action)
         elif action in self.pulses:
             axis, sign = self.pulses[action]
-            if self.sticky:
+            if self.sticky:            # whole steps, so stepping back returns to exactly 0
                 step, top = (self.step_yaw, self.rate_max_yaw) if axis == 2 else (self.step_rp, self.rate_max_rp)
-                self.rate[axis] = clamp(round(self.rate[axis] + sign * step, 6), -top, top)
+                n = int(top / step + 1e-9)
+                self.steps[axis] = int(clamp(self.steps[axis] + sign, -n, n))
+                self.rate[axis] = self.steps[axis] * step
             else:
                 self.rate[axis] = sign * (self.rate_yaw if axis == 2 else self.rate_rp)
                 self.until[axis] = now + self.pulse_s
@@ -282,7 +285,7 @@ class KeyState:
         elif action == 'stop_turning':
             self.until = [0.0, 0.0, 0.0]
             if self.sticky:
-                self.rate = [0.0, 0.0, 0.0]
+                self.rate, self.steps = [0.0, 0.0, 0.0], [0, 0, 0]
             self.angle.level()
         elif action == 'land':
             return 'land'
@@ -596,7 +599,8 @@ def main() -> int:
                 if sent is None:
                     head = f'NOT SENDING ({state})'
                 else:
-                    head = f'T {sent:.3f} p{p_:+.2f} q{q_:+.2f} r{r_:+.2f}' + (f' | {state}' if state else '')
+                    head = (f'T {sent:.4f} p{math.degrees(p_):+.1f} q{math.degrees(q_):+.1f} '
+                            f'r{math.degrees(r_):+.1f}' + (f' | {state}' if state else ''))
                 line = f'{head} | {telemetry.text(now)}'
                 width = shutil.get_terminal_size((100, 24)).columns - 1
                 sys.stdout.write('\r' + line[:width] + '\x1b[K')

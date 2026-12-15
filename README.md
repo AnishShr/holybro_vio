@@ -1226,8 +1226,10 @@ one goes into both. One more, SITL only, with no X650 file: `rate_manual_continu
    (`ros2_ws/src/px4_offboard_tests/config/`). The build links the installed configs to these files
    (`--symlink-install`): no build needed after an edit.
 
-Measured 2026-12-15 and in the configs: 0.72878 (`hover_thrust_estimate`; rate_hover_test's hover then: 0.728).
-Measure it again if PX4 or the model changes.
+In the configs: 0.7283, the mean thrust of the rates-only hover in log 10_08_05 (2026-12-15; PX4's estimate then
+0.7284). The first reading, 0.72878, came before PX4's estimate had settled: 0.0005 high, so the open-loop
+rate_manual climbed 1 m in ~17 s. Read `hover_thrust_estimate` after a hover of a minute or more, and measure
+again if PX4 or the model changes.
 
 **Flying them:** the order of "Offboard tests", each one first with `dry_run:=true` (hover_and_move: `--dry-run`).
 Every shell in the container: `source ros2_ws/install/setup.bash`.
@@ -1262,18 +1264,20 @@ Every shell in the container: `source ros2_ws/install/setup.bash`.
 `rate_manual_sitl.yaml` with:
 - `rate_input.hold_last: true`: the last p, q, r, T keeps flying until a new command. It has no 0.3 s abort, and
   one message is enough.
-- `keys.rates: sticky`: an arrow or `j`/`l` steps that rate (3°/s roll / pitch, 10°/s yaw) and it stays on until
-  `c`. T stays where `i`/`k` put it, as before.
+- `keys.rates: sticky`: an arrow or `j`/`l` steps that rate (0.5°/s roll / pitch, 2°/s yaw; a held key repeats)
+  and it stays on until `c`. `i`/`k` step T by 0.0005 (0.0067 m/s²) and it stays, `h` sets the hover thrust.
 - Both holds off, so rate_keys sends only your p, q, r, T.
 - Wide abort limits that a test rarely reaches: tilt 60°, height 0.3-30 m, fence 100 m.
 
+No fixed T hovers for long: the hover thrust is known to about 0.0005, and T 0.0005 off climbs or sinks 1 m in
+~17 s, so trim with `i`/`k` while watching `up` in the status line (p, q, r there in deg/s).
 It ends on `x`, `session.max_s` (300 s) or an abort limit; rate_keys' Ctrl-C asks for the landing first. A roll
 or pitch rate left on keeps rotating the drone until the 60° tilt abort; a yaw rate spins it in place. Without
 the keyboard, a few messages are enough:
 
 ```bash
 ros2 topic pub -t 5 -r 10 /rate_manual/cmd px4_msgs/msg/VehicleRatesSetpoint \
-  "{yaw: 0.2, thrust_body: [0.0, 0.0, -0.729]}"          # 11°/s yaw at the hover thrust, until the next command
+  "{yaw: 0.2, thrust_body: [0.0, 0.0, -0.7283]}"         # 11°/s yaw at the hover thrust, until the next command
 ros2 topic pub --once /rate_manual/land std_msgs/msg/Empty  # end: PX4 holds, then lands
 ```
 

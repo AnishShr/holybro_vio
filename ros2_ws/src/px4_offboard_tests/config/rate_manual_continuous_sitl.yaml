@@ -4,7 +4,8 @@
 # rate_manual_sitl.yaml with these changes, the rest as there (a change to rate_manual.yaml goes here too):
 #   rate_input.hold_last true    the last p, q, r, T keeps flying until a new command (no timeout_s abort):
 #                                one message is enough, and it stays on when the publisher stops
-#   keys.rates sticky            a rate key steps that rate (rate_step_dps) and it stays on until c; T as before
+#   keys.rates sticky            a rate key steps that rate (rate_step_dps) and it stays on until c
+#   keys.thrust_step 0.0005      fine thrust steps (the hover thrust is known to about that)
 #   keys.height_hold, keys.angle_mode off: rate_keys sends your p, q, r, T, nothing of its own
 #   abort                        tilt 60 deg, height 0.3-30 m, fence 100 m: rarely reached in a test
 # Every key is required. New, not flown.
@@ -87,15 +88,15 @@ keys:
   pulse_s: 0.1              # one press = this long at that rate: 3 deg roll / pitch, 4.5 deg yaw per tap
   rates: sticky             # pulse: a rate key turns rate_dps for pulse_s, then 0. sticky: it steps that rate by
                             # rate_step_dps and the rate stays on until c
-  rate_step_dps: {roll_pitch: 3.0, yaw: 10.0}   # (rates: sticky) one press
+  rate_step_dps: {roll_pitch: 0.5, yaw: 2.0}    # (rates: sticky) one press; a held key repeats
   telemetry_max_age_s: 0.2  # height hold / angle mode: PX4's attitude (and local position, for the height hold)
                             # older than this = rate_keys sends nothing, so rate_manual hands back after
                             # rate_input.timeout_s. On the X650 run rate_keys on the Jetson (ssh): the loops
                             # then don't wait on the Wi-Fi
-  hover_thrust: 0.72878     # gz_x500's hover thrust, as in rate_hover_test_sitl.yaml (README "Offboard tests in
+  hover_thrust: 0.7283      # gz_x500's hover thrust, as in rate_hover_test_sitl.yaml (README "Offboard tests in
                             # SITL"): T before the handover and the height hold's feed-forward (hold off: T at
                             # start and on h). Not a number = rate_keys refuses to start
-  thrust_step: 0.01         # height hold off: one i / k = T +- this (9.81 * 0.01 / hover_thrust m/s^2, 0.13 at 0.74)
+  thrust_step: 0.0005       # one i / k = T +- this: 0.0067 m/s^2 (rate_manual_sitl.yaml: 0.01); a held key repeats
   # Height hold (rate_keys.py docstring): while PX4 flies rates only, rate_keys sets T from PX4's height and
   # vertical speed (PX4's altitude control, z only), so the drone holds its height; p, q, r stay yours. i / k set
   # a climb rate, h holds the height the drone is at. false: T is yours (hover_thrust, thrust_step) and the height

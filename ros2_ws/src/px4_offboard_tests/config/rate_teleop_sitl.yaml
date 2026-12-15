@@ -126,7 +126,7 @@ keyboard:
 controller:
   type: px4_cascade
   params:
-    hover_thrust: 0.72878   # gz_x500's normalized hover thrust (not the X650's), as in rate_hover_test_sitl.yaml
+    hover_thrust: 0.7283    # gz_x500's normalized hover thrust (not the X650's), as in rate_hover_test_sitl.yaml
                             # (README "Offboard tests in SITL"). Not a number = the tool refuses to start
     tilt_max_deg: 20.0
     position_p: {xy: 0.95, z: 1.0}          # MPC_XY_P, MPC_Z_P

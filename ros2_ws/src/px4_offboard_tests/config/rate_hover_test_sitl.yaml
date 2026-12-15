@@ -82,9 +82,10 @@ controller:
   # px4_cascade: PX4 v1.17's loop structure and default gains (parameter names in the comments), so the response
   # should look like PX4's own position control
   params:
-    hover_thrust: 0.72878   # gz_x500's normalized hover thrust (not the X650's), measured in SITL 2026-12-15 (README
-                            # "Offboard tests in SITL": a hover, then listener hover_thrust_estimate in pxh>); this
-                            # tool's hover then: mean thrust 0.728. Not a number = the tool refuses to start.
+    hover_thrust: 0.7283    # gz_x500's normalized hover thrust (not the X650's), measured in SITL 2026-12-15 (README
+                            # "Offboard tests in SITL"): the mean thrust of the rates-only hover in log 10_08_05 (PX4's
+                            # estimate then 0.7284; its first reading, 0.72878, was 0.0005 high: open loop the drone
+                            # climbed 1 m in ~17 s). Not a number = the tool refuses to start.
                             # 0.14 too low made the drone sink 0.31 m after the handover. The script reports the
                             # mean thrust of each segment: put the hover's here if it differs
     tilt_max_deg: 20.0      # tilt the controller may ask for (MPC_TILTMAX_AIR is 45)

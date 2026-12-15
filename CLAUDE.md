@@ -111,10 +111,12 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
   127.0.0.1:8888); the agent and the tests in the Docker image started with `-p 127.0.0.1:8888:8888/udp`, so DDS
   stays in Docker's network (fallback: `docker run --network host` with another domain on both sides).
   `config/*_sitl.yaml`: `agent_sitl.yaml` (`jetson_address` 127.0.0.1) and the four rate tools' copies with
-  gz_x500's own `hover_thrust` 0.72878 (measured 2026-12-15; rate_hover_test's hover mean 0.728); otherwise
+  gz_x500's own `hover_thrust` 0.7283 (rates-only hover mean thrust, log 10_08_05; the first estimate 0.72878 was
+  0.0005 high and made the open-loop rate_manual climb, the user 2026-12-15); otherwise
   identical to the X650 files: a change to one goes into both. Exception, SITL only with no X650 file:
   `rate_manual_continuous_sitl.yaml` (the user 2026-12-15: continuous p, q, r, T, the fence rarely reached) =
-  rate_manual_sitl.yaml + `rate_input.hold_last` true, `keys.rates` sticky, both holds off, abort tilt 60°,
+  rate_manual_sitl.yaml + `rate_input.hold_last` true, `keys.rates` sticky (steps 0.5 / 2 °/s, all three configs;
+  3 / 10 was too coarse, the user), `thrust_step` 0.0005, both holds off, abort tilt 60°,
   height 0.3-30 m, fence 100 m; a change to rate_manual.yaml goes into it too. The X650 configs keep
   `hold_last: false` / `rates: pulse`.
   hover_test, hover_and_move, teleop fly their X650 configs in SITL.

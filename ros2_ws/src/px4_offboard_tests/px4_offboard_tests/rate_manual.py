@@ -37,10 +37,10 @@ altitude error limits don't apply: there is no reference position.
     ros2 launch px4_offboard_tests rate_manual.launch.py [config:=...] [dry_run:=true | monitor:=true]
     ros2 run px4_offboard_tests rate_keys                   # own terminal: the keyboard (see rate_keys.py)
     # or by hand, e.g. no turning at gz_x500's hover thrust (SITL; the X650's: keys.hover_thrust of rate_manual.yaml):
-    ros2 topic pub -r 50 /rate_manual/cmd px4_msgs/msg/VehicleRatesSetpoint "{thrust_body: [0.0, 0.0, -0.729]}"
+    ros2 topic pub -r 50 /rate_manual/cmd px4_msgs/msg/VehicleRatesSetpoint "{thrust_body: [0.0, 0.0, -0.7283]}"
     # with rate_input.hold_last (rate_manual_continuous_sitl.yaml) a few messages are enough, e.g. a slow yaw:
     ros2 topic pub -t 5 -r 10 /rate_manual/cmd px4_msgs/msg/VehicleRatesSetpoint \
-        "{yaw: 0.2, thrust_body: [0.0, 0.0, -0.729]}"
+        "{yaw: 0.2, thrust_body: [0.0, 0.0, -0.7283]}"
 
 Runs without the package too (only px4_msgs sourced), with rate_supervisor.py and rate_control.py in its folder:
     python3 rate_manual.py --config <yaml> [--dry-run | --monitor]
