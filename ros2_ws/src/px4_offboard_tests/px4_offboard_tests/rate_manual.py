@@ -10,7 +10,9 @@ No controller runs here: no position, velocity or attitude loop. You fly it as i
 the drone while it is sent, and 0 stops the turn but keeps the tilt. T is the collective thrust (keys.hover_thrust
 hovers the drone: more climbs, less sinks, and a tilted drone needs more to hold its height). No fixed T holds the
 height for long (0.001 off leaves the 0.5-3.0 m band in 12-15 s), so rate_keys has a height hold
-(keys.height_hold): it sets T from PX4's height and vertical speed, and only p, q, r are yours.
+(keys.height_hold): it sets T from PX4's height and vertical speed. Its angle mode (keys.angle_mode) sets p and q
+from PX4's attitude so the drone keeps the roll / pitch angle you chose. rate_manual doesn't know: it gets body
+rates and thrust either way.
 
 Input: px4_msgs/msg/VehicleRatesSetpoint on rate_input.topic, with the fields PX4 itself uses:
     roll, pitch, yaw   body rates p, q, r [rad/s], FRD: + = right side down, nose up, nose right

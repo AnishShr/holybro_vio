@@ -473,7 +473,7 @@ tests). Fly each one in SITL first ("Offboard tests in SITL").
 | 4 | `rate_hover_test` | take-off by PX4, then body rates + thrust from this package's controller: hover and steps, hand back, land | `rate_hover_test.launch.py` | |
 | 5 | `rate_teleop` | the same take-off, then cmd_vel through the rate controller | `rate_teleop.launch.py` | `twist_keys --config rate_teleop.yaml` or `teleop_twist_keyboard` |
 | 6 | `vel_to_rates` | cmd_vel → rates + thrust only while PX4 is in Offboard (RC takes off, switches, lands) | `vel_to_rates.launch.py` | `twist_keys --config vel_to_rates.yaml` |
-| 7 | `rate_manual` | your p, q, r, and a climb rate (rate_keys' height hold) or T; no controller | `rate_manual.launch.py` | `rate_keys` |
+| 7 | `rate_manual` | p, q, r, T from rate_keys: you set roll / pitch angles and a climb rate (its angle mode and height hold) or the rates and T; no controller | `rate_manual.launch.py` | `rate_keys` |
 
 - Rates 4-7 need the hover thrust ("Hover thrust").
 - The X650 configs: PX4 v1.17 topic names (`_v1`), take-off 1 m (hover) or 1.5 m (teleop, manual), abort band
@@ -481,12 +481,19 @@ tests). Fly each one in SITL first ("Offboard tests in SITL").
 - The keyboards (`twist_keys` reads the X11 key state) run on the laptop: only cmd_vel crosses the Wi-Fi, and a lost
   stream brakes and holds (`cmd_vel.timeout_s`), or aborts for rate_manual (0.3 s). Over ssh on the Jetson use
   `release: timing`. The laptop must see the Jetson's topics ("DDS").
-- rate_keys' height hold (`keys.height_hold`, on in both configs): no fixed T holds a height for long (0.001 off
-  leaves the 0.5-3.0 m band in 12-15 s), so rate_keys sets T from PX4's height and vertical speed (PX4's altitude
-  control) while PX4 flies rates only; `i`/`k` set a climb rate, `h` holds the height it is at, p, q, r stay yours.
-  It closes that loop where it runs: on the X650 start rate_keys on the Jetson over ssh (it reads the ssh
-  terminal's keys), not on the laptop over the Wi-Fi. With PX4's data older than `telemetry_max_age_s` it sends
-  nothing, and rate_manual hands back. `enabled: false`: T is yours again (`thrust_step`).
+- rate_keys' holds, on in both configs. PX4 still gets only body rates and thrust from rate_keys; the holds are
+  loops rate_keys closes itself on PX4's data while PX4 flies rates only:
+  - Height hold (`keys.height_hold`): no fixed T holds a height for long (0.001 off leaves the 0.5-3.0 m band in
+    12-15 s), so rate_keys sets T from PX4's height and vertical speed (PX4's altitude control); `i`/`k` set a
+    climb rate, `h` holds the height it is at. `enabled: false`: T is yours again (`thrust_step`).
+  - Angle mode (`keys.angle_mode`): rate pulses leave the tilt where they put it, and the drone keeps accelerating;
+    instead the arrows set a roll / pitch angle that stays (1° per tap, at most 5°), `c` levels, and rate_keys
+    turns the angle error into p, q from PX4's attitude (PX4's attitude control, as in Stabilized). `j`/`l` stay
+    yaw-rate pulses. It holds the tilt, not the position: speed the drone has stays until you lean against it.
+    `enabled: false`: the arrows are rate pulses again.
+  - They close their loops where rate_keys runs: on the X650 start it on the Jetson over ssh (it reads the ssh
+    terminal's keys), not on the laptop over the Wi-Fi. With PX4's data older than `keys.telemetry_max_age_s`
+    it sends nothing, and rate_manual hands back.
 
 ## Run (on the Jetson, over ssh)
 
@@ -1247,6 +1254,8 @@ Every shell in the container: `source ros2_ws/install/setup.bash`.
 - rate_hover_test's mean thrust per segment against `hover_thrust`.
 - rate_manual with the height hold: it holds the hand-over height with no key pressed, `i`/`k` climb and sink at
   `climb_step_mps` per press, `h` stops and holds; with `enabled: false` it leaves the band within ~15 s.
+- rate_manual with angle mode: it stays level with no key pressed; an arrow tap tilts it 1° and it stays there;
+  lean against the drift to stop it, `c` levels. It still drifts with the speed it has: the fence stays the limit.
 
 **What SITL doesn't check:** the link to the Pixhawk (the baseboard's Ethernet) and the agent on the Jetson, the
 X650's dynamics and hover thrust, the GPS's wander (SITL's barely wanders), the Jetson's load with the VIO running.
@@ -1405,7 +1414,11 @@ on x86-64; the Jetson is aarch64 (ARM), and its own parts are untested ("Not tes
   `hover_thrust_estimate` 0.72878); the 0.3 m steps up, forward and right and back stayed within 0.36 m and 2.5° of
   tilt, the 30° yaw step and back within 1.5° of tilt; it handed back and landed. rate_manual, with rate_keys
   sending the hover thrust and no key pressed, rose out of the band: open loop, no fixed T holds a height (hence
-  rate_keys' height hold, not flown yet).
+  rate_keys' height hold). With the hold (log 10_08_05): the hand-over height 1.48 m held for 17 s with no key
+  (0.5 cm SD, 2 cm range); `i` climbed at +0.102 m/s, `k` sank at -0.104, `h` stopped within 2 cm; arrow taps up to
+  6° of tilt moved the height by at most 1.6 cm; the mean thrust 0.7284 = PX4's hover estimate. Nothing holds it
+  horizontally: 1.5 m of drift in 45 s while level, then the taps took it to the 4 m fence 52 s after the hand-over;
+  rate_manual handed back, PX4 held 3 s and landed.
 
 ## Not tested / open
 
@@ -1424,6 +1437,7 @@ on x86-64; the Jetson is aarch64 (ARM), and its own parts are untested ("Not tes
   GT (`/holybro_vio/gt_camera_pose`, a replay's); PX4's is drawn only by the window.
 - Feeding the VIO to PX4 (`/fmu/in/vehicle_visual_odometry`): not needed while PX4 flies on its GPS; only for
   flights without GPS (indoors).
-- rate_keys' height hold (2026-12-15): not flown, in SITL or on the X650. Checked offline only (signs, limits,
-  stale data, hand-over and hand-back on a simulated vertical axis).
+- rate_keys' height hold: flown in SITL only (2026-12-15), not on the X650: wind, the GPS height's noise and
+  rate_keys over ssh on the Jetson are untried. Its angle mode (2026-12-15): not flown; checked offline only (signs,
+  any heading, limits, stale data, hand-over on a simulated rigid body).
 - Loop closure.

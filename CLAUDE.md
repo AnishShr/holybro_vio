@@ -17,9 +17,11 @@ build from source, JetPack's CUDA/cuDNN paths, arm64 apt packages and librealsen
 image (`docker/`) is x86-64 only; the user built it on another x86 computer and it works there (2026-12-14). The
 offboard tests in SITL on that computer (README "Offboard tests in SITL", pushed e420518): flown 2026-12-15, all
 but rate_manual as intended (README "What has been checked"); rate_manual rose out of the band open loop, so
-rate_keys got a height hold (2026-12-15, not flown yet). Stage 4 (failures) not reported yet.
+rate_keys got a height hold, flown in SITL 2026-12-15 (log 10_08_05 in data/sitl: height within 2 cm, i/k/h as
+set; the session ended at the 4 m fence from horizontal drift + arrow taps, handed back, PX4 landed). Stage 4
+(failures) otherwise not reported yet. rate_keys' angle mode added after that flight: not flown.
 
-## SITL validation (given to the user 2026-12-14; 2026-12-15: stages 0-3 pass but rate_manual, 4 pending)
+## SITL validation (given to the user 2026-12-14; 2026-12-15: stages 0-3 pass, 4: only the fence abort seen)
 
 In order, each stage only after the one before passes; each separates one link of the chain:
 0. **Install**: `git pull`; in the container `./setup_workspace.py --config setup.yaml build`;
@@ -39,7 +41,8 @@ In order, each stage only after the one before passes; each separates one link o
    steps, no abort, hands back, lands; hover segment's mean thrust ≈ `hover_thrust`, else use the printed one and
    rerun); rate_teleop + twist_keys (numpad flies, letting go holds); vel_to_rates + twist_keys (active only in
    Offboard, `x` → Hold); rate_manual + rate_keys with the height hold (holds the hand-over height with no
-   key, `i`/`k` climb/sink, `h` holds, p, q, r respond, `x` lands).
+   key, `i`/`k` climb/sink, `h` holds, `x` lands) and angle mode (level with no key, an arrow tap = 1° kept, `c`
+   levels, `j`/`l` yaw).
 4. **Failures** (README "Worth trying here first"): keyboard stopped, agent stopped, rate_teleop / rate_manual past
    the 4 m fence and out of the 0.5-3.0 m band → the tool's own brake-and-hold or abort-and-hand-back, the drone
    held or landed.
@@ -93,9 +96,13 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
   measured (README "Hover thrust"). rate_keys' height hold (`keys.height_hold`, the user 2026-12-15, on in both
   configs; this branch only, the source package's rate_keys stays fully manual): while vehicle_control_mode is
   rates-only it sets T = hover_thrust x (1 + a / g) / cos(tilt), a = PX4's z loop (MPC_Z_P, MPC_Z_VEL_P/I_ACC
-  defaults) on PX4's local position; `i`/`k` climb rate, `h` hold here; held height captured at the hand-over;
-  sends nothing on attitude / local position older than `telemetry_max_age_s` or before a control mode came (so
-  rate_manual doesn't hand over, or hands back). On the X650: rate_keys on the Jetson over ssh, not the laptop.
+  defaults) on PX4's local position; `i`/`k` climb rate, `h` hold here; held height captured at the hand-over.
+  Angle mode (`keys.angle_mode`, the user 2026-12-15 after the hold's flight drifted into the fence): arrows set a
+  sticky roll / pitch target (1°/tap, max 5°), `c` levels; p, q = 2 x attitude_p (MC_ROLL_P/MC_PITCH_P 4.0) x
+  vec(q^-1 q_sp), q_sp = (targets, current heading); r stays the yaw keys' pulses; targets 0 until the hand-over.
+  No xy hold on purpose (that is rate_teleop). Both holds: KeyState.command() checks PX4's data
+  (`keys.telemetry_max_age_s`) and vehicle_control_mode first, sends nothing otherwise (so rate_manual doesn't hand
+  over, or hands back). On the X650: rate_keys on the Jetson over ssh, not the laptop.
   Its long design notes stay in the source package's CLAUDE.md. Needs `ROS_DOMAIN_ID=10` in the shell.
   hover_and_move's `--config` is a path (cwd), not looked up in the package.
 - **SITL** (the user, 2026-12-14; README "Offboard tests in SITL"): PX4 v1.17.0 `gz_x500` native on the x86 host

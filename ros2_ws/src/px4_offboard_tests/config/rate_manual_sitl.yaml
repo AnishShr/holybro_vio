@@ -1,10 +1,11 @@
-# Settings for rate_manual (and its keyboard rate_keys: you send p, q, r and T, or p, q, r and a climb rate with
-# rate_keys' height hold; no controller runs in rate_manual)
+# Settings for rate_manual (and its keyboard rate_keys: PX4 gets p, q, r and T from it, and no controller runs in
+# rate_manual. With rate_keys' angle mode and height hold you set roll / pitch angles and a climb rate instead)
 # in SITL: PX4 v1.17.0's simulator (make px4_sitl gz_x500) on an x86 computer, this node and the agent
 # (agent_sitl.yaml) in the Docker image (README "Offboard tests in SITL"). A copy of rate_manual.yaml, the X650's,
 # with gz_x500's own hover_thrust: change anything else in both. Every key is required.
 # Flown in SITL 2026-12-15 without the height hold: it rose out of the band at the hover thrust, no key pressed
-# (open loop). The height hold is new: not flown yet.
+# (open loop). With the height hold, 2026-12-15: height held within 2 cm, i / k / h as set; the session ended at
+# the 4 m fence (horizontal drift, then arrow taps): README "What has been checked". Angle mode: new, not flown.
 #
 # Heights for an open field (no obstacles above 0.5 m within the fence): the drone takes off to 1.5 m, the
 # abort band is 0.5-3.0 m above the take-off point, the fence 4 m around it.
@@ -78,8 +79,12 @@ session:
 keys:
   publish_hz: 50            # commands per second, also between key presses
   status_hz: 10             # status line refresh: what is sent, and attitude / height / speed from PX4 (display only)
-  rate_dps: {roll_pitch: 30.0, yaw: 45.0}   # the rate of one key pulse
+  rate_dps: {roll_pitch: 30.0, yaw: 45.0}   # the rate of one key pulse (roll_pitch: only with angle mode off)
   pulse_s: 0.1              # one press = this long at that rate: 3 deg roll / pitch, 4.5 deg yaw per tap
+  telemetry_max_age_s: 0.2  # height hold / angle mode: PX4's attitude (and local position, for the height hold)
+                            # older than this = rate_keys sends nothing, so rate_manual hands back after
+                            # rate_input.timeout_s. On the X650 run rate_keys on the Jetson (ssh): the loops
+                            # then don't wait on the Wi-Fi
   hover_thrust: 0.72878     # gz_x500's hover thrust, as in rate_hover_test_sitl.yaml (README "Offboard tests in
                             # SITL"): T before the handover and the height hold's feed-forward (hold off: T at
                             # start and on h). Not a number = rate_keys refuses to start
@@ -96,19 +101,26 @@ keys:
     velocity_p: 4.0         # (m/s^2)/(m/s): MPC_Z_VEL_P_ACC
     velocity_i: 2.0         # (m/s^2)/m: MPC_Z_VEL_I_ACC
     velocity_i_max: 3.0     # m/s^2, integrator limit (covers a hover_thrust error of ~30 %)
-    telemetry_max_age_s: 0.2  # PX4's attitude or local position older than this: rate_keys sends nothing, so
-                              # rate_manual hands back after rate_input.timeout_s. On the X650 run rate_keys on
-                              # the Jetson (ssh): the loop then doesn't wait on the Wi-Fi
+  # Angle mode (rate_keys.py docstring): the arrows set a roll / pitch angle that stays, c levels, and rate_keys
+  # turns the angle error into p, q from PX4's attitude (PX4's attitude control, as in Stabilized; roll and pitch
+  # only). j / l stay yaw-rate pulses. It holds the tilt you set, not the position: speed the drone has stays
+  # until you lean against it. false: the arrows are rate pulses (rate_dps, pulse_s) and nothing levels it
+  angle_mode:
+    enabled: true
+    angle_step_deg: 1.0     # one arrow tap: roll / pitch angle by this; it stays (g tan 1 deg = 0.17 m/s^2)
+    angle_max_deg: 5.0      # roll / pitch angle limit (0.86 m/s^2 sideways); both at it stay below abort.tilt_deg
+    attitude_p: 4.0         # (rad/s)/rad: MC_ROLL_P / MC_PITCH_P (PX4 v1.17's defaults, as rate_hover_test's)
+    rate_max_dps: 60.0      # |p|, |q| the angle loop may ask for (within output_limits.rate_max_dps)
   # One key per action: a character, or up / down / left / right / space
   layout:
-    pitch_down: up          # q -, nose down
-    pitch_up: down          # q +, nose up
-    roll_left: left         # p -, left side down
-    roll_right: right       # p +, right side down
+    pitch_down: up          # nose down: angle mode pitch angle - angle_step_deg (off: a q - pulse)
+    pitch_up: down          # nose up: pitch angle + angle_step_deg (off: a q + pulse)
+    roll_left: left         # left side down: roll angle - angle_step_deg (off: a p - pulse)
+    roll_right: right       # right side down: roll angle + angle_step_deg (off: a p + pulse)
     yaw_left: j             # r -, nose left
     yaw_right: l            # r +, nose right
     thrust_up: i            # hold: climb rate + climb_step_mps (off: T + thrust_step); it stays there
     thrust_down: k          # hold: climb rate - climb_step_mps (off: T - thrust_step); it stays there
     hover_thrust: h         # hold: climb rate 0, hold the height it is at (off: T back to hover_thrust)
-    stop_turning: c         # all rates 0 now
+    stop_turning: c         # angle mode: level (roll, pitch 0) and stop a yaw pulse (off: all rates 0 now)
     land: x                 # end the session: PX4 holds the spot, then lands on it
