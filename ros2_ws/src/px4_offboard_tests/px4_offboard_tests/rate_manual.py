@@ -22,6 +22,12 @@ hover point until commands arrive (at most rate_input.wait_s, else it lands). Du
 than rate_input.timeout_s are an abort. A message with NaN / inf, a sideways thrust or T outside 0..1 is ignored,
 so it counts as missing.
 
+rate_input.hold_last: true (rate_manual_continuous_sitl.yaml, SITL only; the user, 2026-12-15): the last command
+keeps flying, as it is, until a new one arrives, the session ends (land topic, session.max_s) or an abort limit
+trips; there is no timeout_s abort. One message is enough: the rates and the thrust stay on, also when the
+publisher stops or is gone (the command it sent before counts too, at the handover). The abort limits are then
+the only stop: a roll or pitch rate left on tilts the drone to abort.tilt_deg.
+
 The session ends (PX4 holds the spot handback_s, then lands on it) on the first of:
     the land topic (session.land_topic, std_msgs/Empty; x in rate_keys)
     session.max_s after rate control started
@@ -32,6 +38,9 @@ altitude error limits don't apply: there is no reference position.
     ros2 run px4_offboard_tests rate_keys                   # own terminal: the keyboard (see rate_keys.py)
     # or by hand, e.g. no turning at gz_x500's hover thrust (SITL; the X650's: keys.hover_thrust of rate_manual.yaml):
     ros2 topic pub -r 50 /rate_manual/cmd px4_msgs/msg/VehicleRatesSetpoint "{thrust_body: [0.0, 0.0, -0.729]}"
+    # with rate_input.hold_last (rate_manual_continuous_sitl.yaml) a few messages are enough, e.g. a slow yaw:
+    ros2 topic pub -t 5 -r 10 /rate_manual/cmd px4_msgs/msg/VehicleRatesSetpoint \
+        "{yaw: 0.2, thrust_body: [0.0, 0.0, -0.729]}"
 
 Runs without the package too (only px4_msgs sourced), with rate_supervisor.py and rate_control.py in its folder:
     python3 rate_manual.py --config <yaml> [--dry-run | --monitor]
@@ -84,6 +93,7 @@ class ManualRateSource:
         r = p.section('rate_input')
         self.topic = str(r.get('topic'))
         self.timeout_s = r.positive('timeout_s')
+        self.hold_last = r.flag('hold_last')   # true: the last command flies until a new one (no timeout_s)
         self.wait_s = r.positive('wait_s')     # the supervisor reads it (settle phase, see wait_text)
         if self.timeout_s < 2.0 / cfg.rate_hz:
             r.fail(('timeout_s',), f'must be at least two control ticks ({2.0 / cfg.rate_hz:.2f} s)')
@@ -140,14 +150,17 @@ class ManualRateSource:
                 f'for at most {self.max_s:.0f} s',
                 f'  clamped to {math.degrees(lim.rate_max_rp):.0f} deg/s roll and pitch, '
                 f'{math.degrees(lim.rate_max_yaw):.0f} deg/s yaw, thrust {lim.thrust_min:.2f}..{lim.thrust_max:.2f}',
-                f'  PX4 holds the hover point until commands arrive (at most {self.wait_s:.0f} s); commands older '
-                f'than {self.timeout_s:.2f} s during rate control = abort',
+                f'  PX4 holds the hover point until commands arrive (at most {self.wait_s:.0f} s); '
+                + ('the last command keeps flying until a new one arrives (rate_input.hold_last)' if self.hold_last
+                   else f'commands older than {self.timeout_s:.2f} s during rate control = abort'),
                 f'  end: x in rate_keys, or ros2 topic pub --once {self.land_topic} std_msgs/msg/Empty']
 
     def wait_text(self, now: float):
         """None once fresh commands arrive; until then why the handover waits."""
         if self.cmd is None:
             return f'no command on {self.topic} yet (start rate_keys)'
+        if self.hold_last:
+            return None
         age = now - self.cmd_time
         if age > self.timeout_s:
             return f'the last command on {self.topic} is {age:.1f} s old'
@@ -165,7 +178,7 @@ class ManualRateSource:
             self.log.info(f'Manual session reached session.max_s {self.max_s:.0f} s')
             return None
         age = now - self.cmd_time
-        if self.cmd is None or age > self.timeout_s:
+        if self.cmd is None or (age > self.timeout_s and not self.hold_last):
             raise SourceAbort(f'rate input on {self.topic} {age:.2f} s old (rate_input.timeout_s '
                               f'{self.timeout_s:.2f})')
         rates, thrust = self.cmd

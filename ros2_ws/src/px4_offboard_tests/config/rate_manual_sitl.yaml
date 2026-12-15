@@ -5,7 +5,8 @@
 # with gz_x500's own hover_thrust: change anything else in both. Every key is required.
 # Flown in SITL 2026-12-15 without the height hold: it rose out of the band at the hover thrust, no key pressed
 # (open loop). With the height hold, 2026-12-15: height held within 2 cm, i / k / h as set; the session ended at
-# the 4 m fence (horizontal drift, then arrow taps): README "What has been checked". Angle mode: new, not flown.
+# the 4 m fence (horizontal drift, then arrow taps): README "What has been checked". Angle mode: its first flight
+# ended at the fence too (no log yet). Continuous rates, wide limits: rate_manual_continuous_sitl.yaml.
 #
 # Heights for an open field (no obstacles above 0.5 m within the fence): the drone takes off to 1.5 m, the
 # abort band is 0.5-3.0 m above the take-off point, the fence 4 m around it.
@@ -69,6 +70,8 @@ rate_input:
                             # thrust_body = [0, 0, -T]
   timeout_s: 0.3            # a command older than this during the session = abort (rate_keys sends every 20 ms;
                             # from the laptop over the Wi-Fi a 0.3 s gap aborts too: PX4 holds, then lands)
+  hold_last: false          # true: the last command keeps flying until a new one, no timeout_s abort (SITL only:
+                            # rate_manual_continuous_sitl.yaml; rate_manual.py docstring)
   wait_s: 60.0              # after the settle, PX4 holds the hover point this long for the first command, else lands
 
 session:
@@ -81,6 +84,9 @@ keys:
   status_hz: 10             # status line refresh: what is sent, and attitude / height / speed from PX4 (display only)
   rate_dps: {roll_pitch: 30.0, yaw: 45.0}   # the rate of one key pulse (roll_pitch: only with angle mode off)
   pulse_s: 0.1              # one press = this long at that rate: 3 deg roll / pitch, 4.5 deg yaw per tap
+  rates: pulse              # pulse: a rate key turns rate_dps for pulse_s, then 0. sticky: it steps that rate by
+                            # rate_step_dps and the rate stays on until c (rate_manual_continuous_sitl.yaml)
+  rate_step_dps: {roll_pitch: 3.0, yaw: 10.0}   # (rates: sticky) one press
   telemetry_max_age_s: 0.2  # height hold / angle mode: PX4's attitude (and local position, for the height hold)
                             # older than this = rate_keys sends nothing, so rate_manual hands back after
                             # rate_input.timeout_s. On the X650 run rate_keys on the Jetson (ssh): the loops

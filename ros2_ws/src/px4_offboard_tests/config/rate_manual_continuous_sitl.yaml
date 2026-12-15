@@ -1,0 +1,133 @@
+# Settings for rate_manual with continuous body rates and thrust, SITL only (the user, 2026-12-15): PX4 v1.17.0's
+# simulator (make px4_sitl gz_x500) on an x86 computer, rate_manual and the agent (agent_sitl.yaml) in the Docker
+# image (README "Offboard tests in SITL"). Never on the X650: its limits are far wider than a field allows.
+# rate_manual_sitl.yaml with these changes, the rest as there (a change to rate_manual.yaml goes here too):
+#   rate_input.hold_last true    the last p, q, r, T keeps flying until a new command (no timeout_s abort):
+#                                one message is enough, and it stays on when the publisher stops
+#   keys.rates sticky            a rate key steps that rate (rate_step_dps) and it stays on until c; T as before
+#   keys.height_hold, keys.angle_mode off: rate_keys sends your p, q, r, T, nothing of its own
+#   abort                        tilt 60 deg, height 0.3-30 m, fence 100 m: rarely reached in a test
+# Every key is required. New, not flown.
+#
+# Gazebo's empty world: the drone takes off to 1.5 m; the session ends (PX4 holds, then lands where it is) on x,
+# session.max_s or an abort limit.
+
+# PX4 v1.17 adds _v<N> to topics whose message has MESSAGE_VERSION > 0 (VehicleLocalPosition, VehicleStatus).
+px4_topics:
+  offboard_control_mode: /fmu/in/offboard_control_mode
+  trajectory_setpoint: /fmu/in/trajectory_setpoint        # take-off, settle, handback (PX4 position control)
+  vehicle_rates_setpoint: /fmu/in/vehicle_rates_setpoint  # your p, q, r, T go out here
+  vehicle_command: /fmu/in/vehicle_command
+  vehicle_local_position: /fmu/out/vehicle_local_position_v1
+  vehicle_attitude: /fmu/out/vehicle_attitude
+  vehicle_status: /fmu/out/vehicle_status_v1
+  vehicle_control_mode: /fmu/out/vehicle_control_mode
+
+target_system: 1            # PX4 MAV_SYS_ID
+
+# ---- supervisor (rate_supervisor.py): the flight around the manual rates
+rate_hz: 100                # loop, heartbeat and forwarding rate (all phases)
+takeoff_altitude_m: 1.5     # PX4 climbs this far above the start position: the hover point
+climb_speed_mps: 0.3
+altitude_tolerance_m: 0.15
+position_hold_s: 3.0        # PX4 position hold at altitude; then it keeps holding until your commands arrive
+handback_s: 3.0             # PX4 position hold after the session (once in place), before Land
+# Handback (session end or abort): PX4 position control from where the drone is.
+#   false: hold that spot handback_s, then land on it. true: first to the hover altitude and back above the
+#   take-off point at return_speed_mps, land there
+return_to_takeoff: false
+return_speed_mps: 0.3       # (return_to_takeoff: true)
+return_tolerance_m: 0.3     # (return_to_takeoff: true)
+stream_before_arm_s: 1.0
+status_period_s: 1.0        # [rate] status line period: attitude, height, speed, your command
+
+# Your commands are clamped to these before they are sent
+output_limits:
+  thrust_min: 0.12
+  thrust_max: 0.90
+  rate_max_dps: {roll_pitch: 120.0, yaw: 60.0}
+
+# During the session, any of these hands back to PX4 (then Land, exit code 1)
+abort:
+  tilt_deg: 60.0            # SITL only (rate_manual_sitl.yaml: 30): continuous roll / pitch rates run longer
+  position_error_m: 0.8     # not used here: there is no reference position (required key)
+  altitude_error_m: 0.5     # not used here (required key)
+  min_height_m: 0.3         # height above the take-off point (rate_manual_sitl.yaml: 0.5-3.0 m)
+  max_height_m: 30.0
+  fence_radius_m: 100.0     # horizontal distance from the take-off point (rate_manual_sitl.yaml: 4 m)
+
+timeouts_s:
+  arm_and_offboard: 3.0
+  takeoff: 15.0
+  rate_mode_switch: 1.0     # PX4 applies body_rate at its next 2 Hz control-mode publish (0-0.5 s); at least 0.6
+  rate_inputs: 0.1          # PX4 attitude / local position older than this = abort
+  land_accepted: 3.0
+  disarm_after_land: 30.0
+  telemetry: 1.5
+
+# ---- your input (rate_manual.py ManualRateSource)
+rate_input:
+  topic: /rate_manual/cmd   # px4_msgs/msg/VehicleRatesSetpoint: roll / pitch / yaw = p, q, r [rad/s, FRD],
+                            # thrust_body = [0, 0, -T]
+  timeout_s: 0.3            # a command older than this during the session = abort (rate_keys sends every 20 ms;
+                            # from the laptop over the Wi-Fi a 0.3 s gap aborts too: PX4 holds, then lands)
+  hold_last: true           # the last command keeps flying until a new one, no timeout_s abort (timeout_s unused;
+                            # rate_manual.py docstring). rate_keys' Ctrl-C asks for the landing first
+  wait_s: 60.0              # after the settle, PX4 holds the hover point this long for the first command, else lands
+
+session:
+  max_s: 300                # the session ends after this, then handback and Land
+  land_topic: /rate_manual/land   # std_msgs/Empty (keys.layout.land in rate_keys)
+
+# ---- keyboard (rate_keys.py)
+keys:
+  publish_hz: 50            # commands per second, also between key presses
+  status_hz: 10             # status line refresh: what is sent, and attitude / height / speed from PX4 (display only)
+  rate_dps: {roll_pitch: 30.0, yaw: 45.0}   # the rate of one key pulse (roll_pitch: only with angle mode off)
+  pulse_s: 0.1              # one press = this long at that rate: 3 deg roll / pitch, 4.5 deg yaw per tap
+  rates: sticky             # pulse: a rate key turns rate_dps for pulse_s, then 0. sticky: it steps that rate by
+                            # rate_step_dps and the rate stays on until c
+  rate_step_dps: {roll_pitch: 3.0, yaw: 10.0}   # (rates: sticky) one press
+  telemetry_max_age_s: 0.2  # height hold / angle mode: PX4's attitude (and local position, for the height hold)
+                            # older than this = rate_keys sends nothing, so rate_manual hands back after
+                            # rate_input.timeout_s. On the X650 run rate_keys on the Jetson (ssh): the loops
+                            # then don't wait on the Wi-Fi
+  hover_thrust: 0.72878     # gz_x500's hover thrust, as in rate_hover_test_sitl.yaml (README "Offboard tests in
+                            # SITL"): T before the handover and the height hold's feed-forward (hold off: T at
+                            # start and on h). Not a number = rate_keys refuses to start
+  thrust_step: 0.01         # height hold off: one i / k = T +- this (9.81 * 0.01 / hover_thrust m/s^2, 0.13 at 0.74)
+  # Height hold (rate_keys.py docstring): while PX4 flies rates only, rate_keys sets T from PX4's height and
+  # vertical speed (PX4's altitude control, z only), so the drone holds its height; p, q, r stay yours. i / k set
+  # a climb rate, h holds the height the drone is at. false: T is yours (hover_thrust, thrust_step) and the height
+  # drifts: 0.001 off the real hover thrust leaves the 0.5-3.0 m band in 12-15 s
+  height_hold:
+    enabled: false          # rate_manual_sitl.yaml: true
+    climb_step_mps: 0.1     # one i / k: the climb rate up / down by this; it stays there (h: 0, hold)
+    climb_max_mps: 0.5      # limit of the climb rate, yours and the hold's
+    position_p: 1.0         # (m/s)/m: MPC_Z_P (PX4 v1.17's defaults, as rate_hover_test's px4_cascade)
+    velocity_p: 4.0         # (m/s^2)/(m/s): MPC_Z_VEL_P_ACC
+    velocity_i: 2.0         # (m/s^2)/m: MPC_Z_VEL_I_ACC
+    velocity_i_max: 3.0     # m/s^2, integrator limit (covers a hover_thrust error of ~30 %)
+  # Angle mode (rate_keys.py docstring): the arrows set a roll / pitch angle that stays, c levels, and rate_keys
+  # turns the angle error into p, q from PX4's attitude (PX4's attitude control, as in Stabilized; roll and pitch
+  # only). j / l stay yaw-rate pulses. It holds the tilt you set, not the position: speed the drone has stays
+  # until you lean against it. false: the arrows are rate pulses (rate_dps, pulse_s) and nothing levels it
+  angle_mode:
+    enabled: false          # rate_manual_sitl.yaml: true
+    angle_step_deg: 1.0     # one arrow tap: roll / pitch angle by this; it stays (g tan 1 deg = 0.17 m/s^2)
+    angle_max_deg: 5.0      # roll / pitch angle limit (0.86 m/s^2 sideways); both at it stay below abort.tilt_deg
+    attitude_p: 4.0         # (rad/s)/rad: MC_ROLL_P / MC_PITCH_P (PX4 v1.17's defaults, as rate_hover_test's)
+    rate_max_dps: 60.0      # |p|, |q| the angle loop may ask for (within output_limits.rate_max_dps)
+  # One key per action: a character, or up / down / left / right / space
+  layout:
+    pitch_down: up          # nose down: angle mode pitch angle - angle_step_deg (off: a q - pulse)
+    pitch_up: down          # nose up: pitch angle + angle_step_deg (off: a q + pulse)
+    roll_left: left         # left side down: roll angle - angle_step_deg (off: a p - pulse)
+    roll_right: right       # right side down: roll angle + angle_step_deg (off: a p + pulse)
+    yaw_left: j             # r -, nose left
+    yaw_right: l            # r +, nose right
+    thrust_up: i            # hold: climb rate + climb_step_mps (off: T + thrust_step); it stays there
+    thrust_down: k          # hold: climb rate - climb_step_mps (off: T - thrust_step); it stays there
+    hover_thrust: h         # hold: climb rate 0, hold the height it is at (off: T back to hover_thrust)
+    stop_turning: c         # angle mode: level (roll, pitch 0) and stop a yaw pulse (off: all rates 0 now)
+    land: x                 # end the session: PX4 holds the spot, then lands on it

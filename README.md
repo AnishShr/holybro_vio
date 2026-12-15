@@ -1213,7 +1213,7 @@ ros2 topic echo --once /fmu/out/vehicle_status_v1
 own. The agent and the rate tools have SITL copies in px4_offboard_tests' `config/`: `agent_sitl.yaml` (PX4 at
 127.0.0.1), and `rate_hover_test_sitl.yaml`, `rate_teleop_sitl.yaml`, `vel_to_rates_sitl.yaml`,
 `rate_manual_sitl.yaml`, which hold gz_x500's hover thrust. Otherwise each is the same as its X650 file: a change to
-one goes into both.
+one goes into both. One more, SITL only, with no X650 file: `rate_manual_continuous_sitl.yaml` (below).
 
 **gz_x500's hover thrust**, once, before the rate tools (they refuse `SET-ME`), as "Hover thrust" does on the X650:
 
@@ -1241,6 +1241,7 @@ Every shell in the container: `source ros2_ws/install/setup.bash`.
 | 5 | `rate_teleop` | `rate_teleop.launch.py config:=rate_teleop_sitl.yaml`; `ros2 run px4_offboard_tests twist_keys --config rate_teleop_sitl.yaml` |
 | 6 | `vel_to_rates` | take off from QGC; `vel_to_rates.launch.py config:=vel_to_rates_sitl.yaml`; `twist_keys --config vel_to_rates_sitl.yaml`; QGC: Offboard; land from QGC |
 | 7 | `rate_manual` | `rate_manual.launch.py config:=rate_manual_sitl.yaml`; `ros2 run px4_offboard_tests rate_keys --config rate_manual_sitl.yaml` |
+| 7b | `rate_manual`, continuous (SITL only) | `rate_manual.launch.py config:=rate_manual_continuous_sitl.yaml`; `rate_keys --config rate_manual_continuous_sitl.yaml`, or `ros2 topic pub` (below) |
 
 `twist_keys` reads the X11 key state: the container uses the host's screen ("Docker": `$DISPLAY`, `xhost`).
 
@@ -1256,6 +1257,27 @@ Every shell in the container: `source ros2_ws/install/setup.bash`.
   `climb_step_mps` per press, `h` stops and holds; with `enabled: false` it leaves the band within ~15 s.
 - rate_manual with angle mode: it stays level with no key pressed; an arrow tap tilts it 1° and it stays there;
   lean against the drift to stop it, `c` levels. It still drifts with the speed it has: the fence stays the limit.
+
+**Continuous body rates and thrust (7b; the user, 2026-12-15).** `rate_manual_continuous_sitl.yaml` is
+`rate_manual_sitl.yaml` with:
+- `rate_input.hold_last: true`: the last p, q, r, T keeps flying until a new command. It has no 0.3 s abort, and
+  one message is enough.
+- `keys.rates: sticky`: an arrow or `j`/`l` steps that rate (3°/s roll / pitch, 10°/s yaw) and it stays on until
+  `c`. T stays where `i`/`k` put it, as before.
+- Both holds off, so rate_keys sends only your p, q, r, T.
+- Wide abort limits that a test rarely reaches: tilt 60°, height 0.3-30 m, fence 100 m.
+
+It ends on `x`, `session.max_s` (300 s) or an abort limit; rate_keys' Ctrl-C asks for the landing first. A roll
+or pitch rate left on keeps rotating the drone until the 60° tilt abort; a yaw rate spins it in place. Without
+the keyboard, a few messages are enough:
+
+```bash
+ros2 topic pub -t 5 -r 10 /rate_manual/cmd px4_msgs/msg/VehicleRatesSetpoint \
+  "{yaw: 0.2, thrust_body: [0.0, 0.0, -0.729]}"          # 11°/s yaw at the hover thrust, until the next command
+ros2 topic pub --once /rate_manual/land std_msgs/msg/Empty  # end: PX4 holds, then lands
+```
+
+Never on the X650: its configs keep `hold_last: false`, `rates: pulse` and the field's limits.
 
 **What SITL doesn't check:** the link to the Pixhawk (the baseboard's Ethernet) and the agent on the Jetson, the
 X650's dynamics and hover thrust, the GPS's wander (SITL's barely wanders), the Jetson's load with the VIO running.
@@ -1438,6 +1460,9 @@ on x86-64; the Jetson is aarch64 (ARM), and its own parts are untested ("Not tes
 - Feeding the VIO to PX4 (`/fmu/in/vehicle_visual_odometry`): not needed while PX4 flies on its GPS; only for
   flights without GPS (indoors).
 - rate_keys' height hold: flown in SITL only (2026-12-15), not on the X650: wind, the GPS height's noise and
-  rate_keys over ssh on the Jetson are untried. Its angle mode (2026-12-15): not flown; checked offline only (signs,
-  any heading, limits, stale data, hand-over on a simulated rigid body).
+  rate_keys over ssh on the Jetson are untried. Its angle mode (2026-12-15): checked offline (signs, any heading,
+  limits, stale data, hand-over on a simulated rigid body); its one SITL flight ended at the 4 m fence again (the
+  user; no log yet, so whether the drift or the keys took it there is open).
+- rate_manual continuous (`rate_manual_continuous_sitl.yaml`, 2026-12-15): not flown; checked offline only (a
+  message held 20 s, land and `session.max_s` end it, sticky keys step, clamp and zero, pulse mode unchanged).
 - Loop closure.

@@ -22,6 +22,10 @@ The configs in this package use (angle mode and height hold on; "off": without t
                     off: stop all turning now
     x               end the session: PX4 holds the spot, then lands on it (session.land_topic)
     Ctrl-C          quit: the commands stop and rate_manual hands back to PX4 after rate_input.timeout_s
+                    (with rate_input.hold_last rate_keys first asks for the landing, as x: rate_manual would
+                    otherwise keep flying the last command)
+rate_manual_continuous_sitl.yaml (SITL only) turns both holds off and makes the rate keys sticky (below): there
+Up / Down, Left / Right and j / l step the pitch, roll and yaw rate, and c sets all three to 0.
 Arrows instead of W A S D, and no Space: in CARLA-Air those keys wake its own drone controller when its window has
 focus, and P there toggles its physics.
 
@@ -29,6 +33,11 @@ A rate key is a pulse: keys.rate_dps for keys.pulse_s, so a tap turns the drone 
 45 deg/s and 0.1 s). Holding a key repeats it once the keyboard's auto-repeat starts (after about 0.5 s). Between
 pulses the rate is 0: the drone stops turning. Without angle mode the arrows are such pulses too (3 deg of tilt with
 30 deg/s), and the drone keeps its tilt between them: tap the opposite key as often to level it again.
+
+keys.rates: sticky (the user, 2026-12-15; rate_manual_continuous_sitl.yaml) instead of pulse: a rate key steps that
+axis's rate by keys.rate_step_dps and the rate stays on, as T does with i / k: the drone keeps turning (a roll rate
+keeps rolling it) until you step it back or press c (all rates 0). Within output_limits.rate_max_dps. Angle mode
+still takes the arrows when it is on.
 
 Rate_keys sends p, q, r and T only, whatever is on: PX4 gets body rates and thrust from it. The holds are loops
 rate_keys closes itself on PX4's attitude and local position, while PX4 flies rates only (vehicle_control_mode:
@@ -169,6 +178,13 @@ class KeyState:
         self.rate_rp = math.radians(k.positive('rate_dps', 'roll_pitch'))
         self.rate_yaw = math.radians(k.positive('rate_dps', 'yaw'))
         self.pulse_s = k.positive('pulse_s')
+        mode = str(k.get('rates'))
+        if mode not in ('pulse', 'sticky'):
+            k.fail(('rates',), f'"{mode}": use pulse or sticky')
+        self.sticky = mode == 'sticky'
+        self.step_rp = math.radians(k.positive('rate_step_dps', 'roll_pitch'))
+        self.step_yaw = math.radians(k.positive('rate_step_dps', 'yaw'))
+        self.hold_last = p.section('rate_input').flag('hold_last')   # rate_manual keeps flying the last command
         self.hover = k.positive('hover_thrust')
         self.step = k.positive('thrust_step')
         self.max_age = k.positive('telemetry_max_age_s')
@@ -178,9 +194,12 @@ class KeyState:
         self.thrust_max = o.positive('thrust_max')
         if not self.thrust_min < self.hover < self.thrust_max:
             k.fail(('hover_thrust',), 'must be between output_limits.thrust_min and thrust_max')
-        if self.rate_rp > math.radians(o.positive('rate_max_dps', 'roll_pitch')) or \
-                self.rate_yaw > math.radians(o.positive('rate_max_dps', 'yaw')):
+        self.rate_max_rp = math.radians(o.positive('rate_max_dps', 'roll_pitch'))
+        self.rate_max_yaw = math.radians(o.positive('rate_max_dps', 'yaw'))
+        if self.rate_rp > self.rate_max_rp or self.rate_yaw > self.rate_max_yaw:
             k.fail(('rate_dps',), 'must not exceed output_limits.rate_max_dps')
+        if self.step_rp > self.rate_max_rp or self.step_yaw > self.rate_max_yaw:
+            k.fail(('rate_step_dps',), 'must not exceed output_limits.rate_max_dps')
         timeout = p.section('rate_input').positive('timeout_s')
         if 3.0 / self.publish_hz > timeout:
             k.fail(('publish_hz',), f'too low: rate_manual needs a command at least every rate_input.timeout_s '
@@ -194,11 +213,10 @@ class KeyState:
         self.key_of = {a: key for key, a in self.action_of.items()}     # action -> key name
 
         self.thrust = self.hover
-        self.rate = [0.0, 0.0, 0.0]        # the pulse rate per axis (p, q, r)
-        self.until = [0.0, 0.0, 0.0]       # the pulse end per axis (monotonic seconds)
-        self.pulses = {'pitch_down': (1, -self.rate_rp), 'pitch_up': (1, +self.rate_rp),
-                       'roll_left': (0, -self.rate_rp), 'roll_right': (0, +self.rate_rp),
-                       'yaw_left': (2, -self.rate_yaw), 'yaw_right': (2, +self.rate_yaw)}
+        self.rate = [0.0, 0.0, 0.0]        # per axis (p, q, r): the pulse rate, or (sticky) the rate that is on
+        self.until = [0.0, 0.0, 0.0]       # the pulse end per axis (monotonic seconds; pulse only)
+        self.pulses = {'pitch_down': (1, -1.0), 'pitch_up': (1, +1.0), 'roll_left': (0, -1.0),
+                       'roll_right': (0, +1.0), 'yaw_left': (2, -1.0), 'yaw_right': (2, +1.0)}
 
     @property
     def assisted(self) -> bool:
@@ -221,6 +239,10 @@ class KeyState:
             tilt = (f'{k["pitch_down"]}/{k["pitch_up"]} pitch angle (nose down/up)  '
                     f'{k["roll_left"]}/{k["roll_right"]} roll angle (left/right down)')
             stop = f'{k["stop_turning"]} level'
+        elif self.sticky:
+            tilt = (f'{k["pitch_down"]}/{k["pitch_up"]} pitch rate (nose down/up)  '
+                    f'{k["roll_left"]}/{k["roll_right"]} roll rate (left/right down)')
+            stop = f'{k["stop_turning"]} all rates 0'
         else:
             tilt = (f'{k["pitch_down"]}/{k["pitch_up"]} pitch (nose down/up)  '
                     f'{k["roll_left"]}/{k["roll_right"]} roll (left/right down)')
@@ -231,7 +253,8 @@ class KeyState:
             height = f'{k["thrust_up"]}/{k["thrust_down"]} thrust up/down  {k["hover_thrust"]} hover thrust'
         holds = [name for name, on in (('height hold', self.hold.enabled), ('angle mode', self.angle.enabled)) if on]
         status = 'T, p q r rad/s | ' + ''.join(f'{name} | ' for name in holds)
-        return (f'rate_keys: {tilt}  {k["yaw_left"]}/{k["yaw_right"]} yaw\n'
+        yaw = 'yaw rate' if self.sticky else 'yaw'
+        return (f'rate_keys: {tilt}  {k["yaw_left"]}/{k["yaw_right"]} {yaw}\n'
                 f'           {height}  {stop}  {k["land"]} end + land  Ctrl-C quit\n'
                 f'           status: {status}roll pitch deg | h height above PX4\'s origin m, up / xy speed m/s')
 
@@ -241,8 +264,13 @@ class KeyState:
         if action in AngleMode.STEPS and self.angle.enabled:
             self.angle.key(action)
         elif action in self.pulses:
-            axis, rate = self.pulses[action]
-            self.rate[axis], self.until[axis] = rate, now + self.pulse_s
+            axis, sign = self.pulses[action]
+            if self.sticky:
+                step, top = (self.step_yaw, self.rate_max_yaw) if axis == 2 else (self.step_rp, self.rate_max_rp)
+                self.rate[axis] = clamp(round(self.rate[axis] + sign * step, 6), -top, top)
+            else:
+                self.rate[axis] = sign * (self.rate_yaw if axis == 2 else self.rate_rp)
+                self.until[axis] = now + self.pulse_s
         elif action in ('thrust_up', 'thrust_down', 'hover_thrust') and self.hold.enabled:
             self.hold.key(action)
         elif action == 'thrust_up':
@@ -253,13 +281,17 @@ class KeyState:
             self.thrust = self.hover
         elif action == 'stop_turning':
             self.until = [0.0, 0.0, 0.0]
+            if self.sticky:
+                self.rate = [0.0, 0.0, 0.0]
             self.angle.level()
         elif action == 'land':
             return 'land'
         return None
 
     def rates(self, now: float):
-        """The key pulses' p, q, r (without angle mode's p, q)."""
+        """The keys' p, q, r: the pulses, or the sticky rates (without angle mode's p, q)."""
+        if self.sticky:
+            return tuple(self.rate)
         return tuple(self.rate[i] if now < self.until[i] else 0.0 for i in range(3))
 
     def _telemetry_problem(self, now: float, telemetry):
@@ -503,9 +535,19 @@ def main() -> int:
         print(f'  Angle mode: one arrow tap = {angle.step_deg:g} deg of roll / pitch, kept (at most '
               f'{angle.max_deg:g}); level at the handover and on {keys.key_of["stop_turning"]}. One yaw tap = '
               f'{yaw_tap}.')
+    elif keys.sticky:
+        print(f'  Sticky rates: one press = {math.degrees(keys.step_rp):g} deg/s of roll / pitch rate, '
+              f'{math.degrees(keys.step_yaw):g} deg/s of yaw rate; it stays on (the drone keeps turning) until you '
+              f'step it back or press {keys.key_of["stop_turning"]}.')
     else:
         print(f'  One tap = {math.degrees(keys.rate_rp * keys.pulse_s):.1f} deg roll / pitch, {yaw_tap} yaw; '
               f'nothing levels the drone.')
+    if keys.angle.enabled and keys.sticky:
+        print(f'  Sticky yaw rate: one press = {math.degrees(keys.step_yaw):g} deg/s, kept until '
+              f'{keys.key_of["stop_turning"]}.')
+    if keys.hold_last:
+        print('  rate_manual keeps flying the last command when rate_keys stops (rate_input.hold_last): Ctrl-C '
+              'here asks for the landing first.')
     if keys.assisted:
         print(f'  Nothing is sent while PX4\'s data is older than {keys.max_age:g} s.')
     print(keys.help())
@@ -564,7 +606,13 @@ def main() -> int:
         pass
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, saved)
-        print('\nrate_keys stopped: no more commands (rate_manual hands back to PX4 after rate_input.timeout_s)')
+        if keys.hold_last:     # rate_manual would keep flying the last command: ask for the landing, as x does
+            land_pub.publish(Empty())
+            time.sleep(0.5)    # let the reliable message go out before the node goes
+            print(f'\nrate_keys stopped: landing requested on {land_topic} (rate_input.hold_last: rate_manual would '
+                  f'keep flying the last command)')
+        else:
+            print('\nrate_keys stopped: no more commands (rate_manual hands back to PX4 after rate_input.timeout_s)')
         executor.shutdown()
         node.destroy_node()
         if rclpy.ok():
