@@ -1462,7 +1462,9 @@ on x86-64; the Jetson is aarch64 (ARM), and its own parts are untested ("Not tes
   (0.5 cm SD, 2 cm range); `i` climbed at +0.102 m/s, `k` sank at -0.104, `h` stopped within 2 cm; arrow taps up to
   6° of tilt moved the height by at most 1.6 cm; the mean thrust 0.7284 = PX4's hover estimate. Nothing holds it
   horizontally: 1.5 m of drift in 45 s while level, then the taps took it to the 4 m fence 52 s after the hand-over;
-  rate_manual handed back, PX4 held 3 s and landed.
+  rate_manual handed back, PX4 held 3 s and landed. `rate_manual_continuous_sitl.yaml` (continuous p, q, r, T):
+  raw, not flyable from the keyboard; with damped rates, held rate keys and roll / pitch held within 2° it flies
+  fine (the user; no log).
 
 ## Not tested / open
 
@@ -1485,8 +1487,9 @@ on x86-64; the Jetson is aarch64 (ARM), and its own parts are untested ("Not tes
   rate_keys over ssh on the Jetson are untried. Its angle mode (2026-12-15): checked offline (signs, any heading,
   limits, stale data, hand-over on a simulated rigid body); its one SITL flight ended at the 4 m fence again (the
   user; no log yet, so whether the drift or the keys took it there is open).
-- rate_manual continuous (`rate_manual_continuous_sitl.yaml`, 2026-12-15): raw, not flyable from the keyboard
-  (the user). Damped rates: not flown; checked offline on a simulated rigid body (a 0.0008 hover error gives a
-  steady 0.011 m/s; a drone let go at 0.67 m/s stops in 6 s at ≤ 5°; after `c` 0.002 m/s overshoot; a 12° roll
-  costs 4 cm of height; any heading; pulse mode's `release_s`; the config conflicts refused).
+- Damped rates on the X650 (`keys.damping` is off in its configs): flown only in SITL with
+  `rate_manual_continuous_sitl.yaml` (2026-12-15, works fine, the user). Checked offline as well, on a simulated
+  rigid body (a 0.0008 hover error gives a steady 0.011 m/s; a drone let go at 0.67 m/s stops in 6 s at ≤ 5°; a
+  held key settles at `tilt_max_deg` without overshoot; any heading; pulse mode's `release_s`; the config
+  conflicts refused). Sticky and pulse rate keys with damping have not flown.
 - Loop closure.

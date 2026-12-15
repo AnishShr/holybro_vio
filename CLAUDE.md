@@ -21,7 +21,9 @@ rate_keys got a height hold, flown in SITL 2026-12-15 (log 10_08_05 in data/sitl
 set; the session ended at the 4 m fence from horizontal drift + arrow taps, handed back, PX4 landed). Stage 4
 (failures) otherwise not reported yet. rate_keys' angle mode added after that flight: ended at the 4 m fence
 again (the user, no log). Then rate_manual_continuous_sitl.yaml (hold_last, sticky rates): raw p, q, r, T not
-flyable from the keyboard (the user); damped rates added (keys.damping): not flown.
+flyable from the keyboard (the user); then damped rates (keys.damping), held rate keys (keys.rates held) and a
+roll / pitch limit (damping.tilt_max_deg 10 -> 5 -> 2, the user; brake_tilt_max_deg 5): works fine in SITL
+(the user, 2026-12-15, at dd52854; no log). Not on the X650 (damping is off in its configs).
 
 ## SITL validation (given to the user 2026-12-14; 2026-12-15: stages 0-3 pass, 4: only the fence abort seen)
 
