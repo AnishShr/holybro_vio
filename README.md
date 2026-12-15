@@ -1280,7 +1280,7 @@ still gets only body rates and thrust):
 - `vertical`: T is the vertical thrust, and a vertical speed decays in 1 s. T above the hover thrust gives a
   steady climb (0.0067 m/s per `i`), not a growing one; a tilt doesn't cost height.
 - `level`: on an axis with no rate of yours (held: its key up), roll / pitch go back to level. An axis with your
-  rate on gets your rate, kept within ±10° (`tilt_max_deg`): near the limit the rate fades, so a held key settles
+  rate on gets your rate, kept within ±5° (`tilt_max_deg`): near the limit the rate fades, so a held key settles
   the tilt there instead of rolling on.
 - `brake`: the free axes lean against the horizontal speed (at most 5°), so a released drone stops where it is.
   There is no position hold.

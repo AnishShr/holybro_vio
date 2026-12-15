@@ -106,7 +106,7 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
   continuous p, q, r, T proved unflyable): T_out = (T - hover up/(g tau)) / cos tilt; free roll / pitch axes
   (held: key up; sticky: 0 steps; pulse: release_s after the last pulse) get level_p on the error to level or,
   with brake, to a lean of -brake_p v (body forward / right, at most brake_tilt_max); busy axes pass your
-  rate within +-tilt_max_deg 10 (clamped to level_p x (limit -+ angle): settles at the limit, no overshoot; the
+  rate within +-tilt_max_deg 5 (was 10, the user; clamped to level_p x (limit -+ angle): settles there; the
   user: roll / pitch overshot vs yaw). Conflicts refused: level/brake + angle_mode, vertical + height_hold,
   brake without level. All holds: KeyState.command() checks PX4's data (`keys.telemetry_max_age_s`) and
   vehicle_control_mode first, sends nothing otherwise (so rate_manual doesn't hand over, or hands back). On the
