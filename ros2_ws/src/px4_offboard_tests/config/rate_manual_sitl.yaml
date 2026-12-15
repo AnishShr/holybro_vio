@@ -82,10 +82,13 @@ session:
 keys:
   publish_hz: 50            # commands per second, also between key presses
   status_hz: 10             # status line refresh: what is sent, and attitude / height / speed from PX4 (display only)
-  rate_dps: {roll_pitch: 30.0, yaw: 45.0}   # the rate of one key pulse (roll_pitch: only with angle mode off)
+  rate_dps: {roll_pitch: 30.0, yaw: 45.0}   # a pulse's rate, or (held) the rate while a key is held (roll_pitch:
+                                            # angle mode off)
   pulse_s: 0.1              # one press = this long at that rate: 3 deg roll / pitch, 4.5 deg yaw per tap
-  rates: pulse              # pulse: a rate key turns rate_dps for pulse_s, then 0. sticky: it steps that rate by
-                            # rate_step_dps and the rate stays on until c (rate_manual_continuous_sitl.yaml)
+  rates: pulse             # pulse: a rate key turns rate_dps for pulse_s, then 0. sticky: it steps that rate by
+                            # rate_step_dps and the rate stays on until c. held: rate_dps while the key is held
+                            # down, 0 when let go (X11 key state, as twist_keys' release x11: not over ssh)
+  tap_s: 0.15               # (rates: held) a quick tap turns at least this long
   rate_step_dps: {roll_pitch: 0.5, yaw: 2.0}    # (rates: sticky) one press; a held key repeats
   telemetry_max_age_s: 0.2  # height hold / angle mode: PX4's attitude (and local position, for the height hold)
                             # older than this = rate_keys sends nothing, so rate_manual hands back after
@@ -124,8 +127,8 @@ keys:
     vertical: false         # T_out = (T - hover_thrust x up speed / (g x vertical_time_constant_s)) / cos(tilt):
                             # T above hover gives a steady climb, not a growing one; a tilt doesn't cost height
     vertical_time_constant_s: 1.0   # a vertical speed decays with this. Steady climb = (T - hover) g this / hover
-    level: false            # roll / pitch back to level where no rate of yours is on (sticky: that axis at 0; pulse:
-                            # release_s after its last pulse)
+    level: false            # roll / pitch back to level where no rate of yours is on (held: its key up; sticky:
+                            # that axis at 0; pulse: release_s after its last pulse)
     level_p: 3.0            # (rad/s)/rad: the levelling loop (time constant 0.33 s; PX4's MC_ROLL_P is 4.0)
     level_rate_max_dps: 30.0  # within output_limits.rate_max_dps.roll_pitch
     brake: false            # (needs level) lean against the horizontal speed on the free axes: a released drone stops

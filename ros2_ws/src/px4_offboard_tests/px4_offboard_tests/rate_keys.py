@@ -24,9 +24,9 @@ The configs in this package use (angle mode and height hold on; "off": without t
     Ctrl-C          quit: the commands stop and rate_manual hands back to PX4 after rate_input.timeout_s
                     (with rate_input.hold_last rate_keys first asks for the landing, as x: rate_manual would
                     otherwise keep flying the last command)
-rate_manual_continuous_sitl.yaml (SITL only) turns both holds off, makes the rate keys sticky and damps them (below):
-there Up / Down, Left / Right and j / l step the pitch, roll and yaw rate, i / k the thrust, and c sets all three
-rates to 0, after which the drone levels and brakes.
+rate_manual_continuous_sitl.yaml (SITL only) turns both holds off, makes the rate keys held and damps them (below):
+there Up / Down, Left / Right and j / l turn the pitch, roll and yaw rate while held down, i / k step the thrust
+(it stays), and an axis let go levels and brakes.
 Arrows instead of W A S D, and no Space: in CARLA-Air those keys wake its own drone controller when its window has
 focus, and P there toggles its physics.
 
@@ -35,7 +35,12 @@ A rate key is a pulse: keys.rate_dps for keys.pulse_s, so a tap turns the drone 
 pulses the rate is 0: the drone stops turning. Without angle mode the arrows are such pulses too (3 deg of tilt with
 30 deg/s), and the drone keeps its tilt between them: tap the opposite key as often to level it again.
 
-keys.rates: sticky (the user, 2026-12-15; rate_manual_continuous_sitl.yaml) instead of pulse: a rate key steps that
+keys.rates: held (the user, 2026-12-15; rate_manual_continuous_sitl.yaml): a rate key turns keys.rate_dps while it
+is held down and 0 once let go, as twist_keys' release x11: the X11 key state (XQueryKeymap, DISPLAY), so not over
+ssh. A key starts only when it arrives in this terminal; a quick tap turns at least keys.tap_s; a long hold stops
+as the key comes up. Several keys at once work; per axis the latest press wins. T stays where i / k put it.
+
+keys.rates: sticky (the user, 2026-12-15) instead of pulse: a rate key steps that
 axis's rate by keys.rate_step_dps and the rate stays on, as T does with i / k: the drone keeps turning (a roll rate
 keeps rolling it) until you step it back or press c (all rates 0). Within output_limits.rate_max_dps. Angle mode
 still takes the arrows when it is on.
@@ -48,7 +53,7 @@ keyboard). p, q, r and T stay yours; while PX4 flies rates only rate_keys adds d
                height
     level      on an axis with no rate of yours (sticky: that axis at 0, e.g. after c; pulse: release_s after its last
                pulse), roll / pitch go back to level: P on the attitude error (level_p, as AngleMode). An axis with
-               your rate on gets your rate as it is
+               your rate on gets your rate as it is (held: an axis is free once its key is up)
     brake      (with level) the free axes lean against the horizontal speed instead of level: brake_p (m/s^2)/(m/s),
                at most brake_tilt_max_deg, so a released drone stops. No position hold: it stops where it is
 Let go of everything (c, h) and the drone levels, stops and stays near its height. Not with angle mode (level /
@@ -123,6 +128,18 @@ KEYPAD = {**{chr(ord('p') + n): str(n) for n in range(10)}, 'k': '+', 'm': '-', 
 TELEMETRY_MAX_AGE_S = 0.5     # older PX4 data shows as "--" (display only)
 
 
+RATE_MODES = ('pulse', 'sticky', 'held')
+
+
+def open_x11():
+    """twist_keys' X11Keys (the X server's key state), imported here: twist_keys imports this module."""
+    if __package__:
+        from .twist_keys import X11Keys
+    else:
+        from twist_keys import X11Keys
+    return X11Keys()
+
+
 def default_config() -> str:
     """This package's config/rate_manual.yaml, when no --config is given (looked up only then)."""
     return config_path('rate_manual.yaml')
@@ -187,7 +204,8 @@ def split_keys(text: str):
 class KeyState:
     """What the keys ask for (rate pulses, thrust, the holds' set points), and the command sent from it."""
 
-    def __init__(self, p: Params):
+    def __init__(self, p: Params, keycodes=None):
+        """keycodes: key name -> set of X keycodes (rates: held), e.g. twist_keys.X11Keys().keycodes."""
         k = p.section('keys')
         self.publish_hz = k.positive('publish_hz')
         self.status_hz = k.positive('status_hz')
@@ -195,9 +213,11 @@ class KeyState:
         self.rate_yaw = math.radians(k.positive('rate_dps', 'yaw'))
         self.pulse_s = k.positive('pulse_s')
         mode = str(k.get('rates'))
-        if mode not in ('pulse', 'sticky'):
-            k.fail(('rates',), f'"{mode}": use pulse or sticky')
+        if mode not in RATE_MODES:
+            k.fail(('rates',), f'"{mode}": use {", ".join(RATE_MODES)}')
         self.sticky = mode == 'sticky'
+        self.held_keys = mode == 'held'
+        self.tap_s = k.positive('tap_s')
         self.step_rp = math.radians(k.positive('rate_step_dps', 'roll_pitch'))
         self.step_yaw = math.radians(k.positive('rate_step_dps', 'yaw'))
         self.hold_last = p.section('rate_input').flag('hold_last')   # rate_manual keeps flying the last command
@@ -230,7 +250,8 @@ class KeyState:
         self.cmode = None          # PX4's latest VehicleControlMode (the executor thread fills it in)
         self.engaged = False       # PX4 flies rates only (rate_manual's session): the holds run
 
-        self.action_of = read_layout(k.section('layout'), ACTIONS)        # key name -> action
+        layout = k.section('layout')
+        self.action_of = read_layout(layout, ACTIONS)                   # key name -> action
         self.key_of = {a: key for key, a in self.action_of.items()}     # action -> key name
 
         self.thrust = self.hover
@@ -239,6 +260,19 @@ class KeyState:
         self.steps = [0, 0, 0]             # (sticky) the rate per axis in rate_step_dps steps
         self.pulses = {'pitch_down': (1, -1.0), 'pitch_up': (1, +1.0), 'roll_left': (0, -1.0),
                        'roll_right': (0, +1.0), 'yaw_left': (2, -1.0), 'yaw_right': (2, +1.0)}
+        self.pressed = {}                  # (held) rate action -> when its press began (monotonic s)
+        self.codes, self.stop_codes = {}, set()   # (held) rate action / stop key -> X keycodes
+        if self.held_keys:
+            if keycodes is None:
+                raise ValueError('keys.rates held needs the X keycodes')
+            self.stop_codes = keycodes(self.key_of['stop_turning'])
+            for action in self.pulses:
+                if action in AngleMode.STEPS and self.angle.enabled:
+                    continue               # angle mode takes the arrows
+                self.codes[action] = keycodes(self.key_of[action])
+                if not self.codes[action]:
+                    layout.fail((action,), f'"{self.key_of[action]}" has no X keycode here: use another key, or '
+                                           'keys.rates pulse')
 
     @property
     def assisted(self) -> bool:
@@ -261,9 +295,10 @@ class KeyState:
             tilt = (f'{k["pitch_down"]}/{k["pitch_up"]} pitch angle (nose down/up)  '
                     f'{k["roll_left"]}/{k["roll_right"]} roll angle (left/right down)')
             stop = f'{k["stop_turning"]} level'
-        elif self.sticky:
-            tilt = (f'{k["pitch_down"]}/{k["pitch_up"]} pitch rate (nose down/up)  '
-                    f'{k["roll_left"]}/{k["roll_right"]} roll rate (left/right down)')
+        elif self.sticky or self.held_keys:
+            held = ' while held' if self.held_keys else ''
+            tilt = (f'{k["pitch_down"]}/{k["pitch_up"]} pitch rate{held} (nose down/up)  '
+                    f'{k["roll_left"]}/{k["roll_right"]} roll rate{held} (left/right down)')
             stop = f'{k["stop_turning"]} all rates 0'
         else:
             tilt = (f'{k["pitch_down"]}/{k["pitch_up"]} pitch (nose down/up)  '
@@ -275,7 +310,7 @@ class KeyState:
             height = f'{k["thrust_up"]}/{k["thrust_down"]} thrust up/down  {k["hover_thrust"]} hover thrust'
         holds = [name for name, on in (('height hold', self.hold.enabled), ('angle mode', self.angle.enabled)) if on]
         status = 'T, p q r deg/s | ' + ''.join(f'{name} | ' for name in holds)
-        yaw = 'yaw rate' if self.sticky else 'yaw'
+        yaw = 'yaw rate while held' if self.held_keys else 'yaw rate' if self.sticky else 'yaw'
         return (f'rate_keys: {tilt}  {k["yaw_left"]}/{k["yaw_right"]} {yaw}\n'
                 f'           {height}  {stop}  {k["land"]} end + land  Ctrl-C quit\n'
                 f'           status: {status}roll pitch deg | h height above PX4\'s origin m, up / xy speed m/s')
@@ -287,7 +322,9 @@ class KeyState:
             self.angle.key(action)
         elif action in self.pulses:
             axis, sign = self.pulses[action]
-            if self.sticky:            # whole steps, so stepping back returns to exactly 0
+            if self.held_keys:         # on while the key is down (held, update); auto-repeat keeps the start
+                self.pressed.setdefault(action, now)
+            elif self.sticky:          # whole steps, so stepping back returns to exactly 0
                 step, top = (self.step_yaw, self.rate_max_yaw) if axis == 2 else (self.step_rp, self.rate_max_rp)
                 n = int(top / step + 1e-9)
                 self.steps[axis] = int(clamp(self.steps[axis] + sign, -n, n))
@@ -305,6 +342,7 @@ class KeyState:
             self.thrust = self.hover
         elif action == 'stop_turning':
             self.until = [0.0, 0.0, 0.0]
+            self.pressed.clear()
             if self.sticky:
                 self.rate, self.steps = [0.0, 0.0, 0.0], [0, 0, 0]
             self.angle.level()
@@ -312,10 +350,35 @@ class KeyState:
             return 'land'
         return None
 
+    def held(self, now: float, down: set) -> None:
+        """(rates: held) Something arrived in this terminal: the rate keys physically down now (down: the X keycodes
+        down) count as pressed; the stop key down clears them. As twist_keys' release x11: only keys typed into this
+        terminal start a rate, so keys pressed in another window don't fly the drone."""
+        if self.stop_codes & down:
+            self.pressed.clear()
+            return
+        for action, codes in self.codes.items():
+            if codes & down:
+                self.pressed.setdefault(action, now)
+
+    def update(self, now: float, down: set) -> None:
+        """(rates: held) Drops the presses that are over: the key up, and at least tap_s since the press began (a
+        quick tap still turns tap_s; a long hold stops as the key comes up)."""
+        for action, t0 in list(self.pressed.items()):
+            if now >= t0 + self.tap_s and not (self.codes[action] & down):
+                del self.pressed[action]
+
     def rates(self, now: float):
-        """The keys' p, q, r: the pulses, or the sticky rates (without angle mode's p, q)."""
+        """The keys' p, q, r: the pulses, the sticky rates or the held keys' (without angle mode's p, q)."""
         if self.sticky:
             return tuple(self.rate)
+        if self.held_keys:             # per axis the latest press wins
+            out, latest = [0.0, 0.0, 0.0], [-math.inf] * 3
+            for action, t0 in self.pressed.items():
+                axis, sign = self.pulses[action]
+                if t0 > latest[axis]:
+                    latest[axis], out[axis] = t0, sign * (self.rate_yaw if axis == 2 else self.rate_rp)
+            return tuple(out)
         return tuple(self.rate[i] if now < self.until[i] else 0.0 for i in range(3))
 
     def free(self, now: float) -> tuple:
@@ -323,6 +386,9 @@ class KeyState:
         damping.release_s after its last pulse, so a held key's auto-repeat gap isn't fought)."""
         if self.sticky:
             return self.steps[0] == 0, self.steps[1] == 0
+        if self.held_keys:
+            busy = {self.pulses[a][0] for a in self.pressed}
+            return 0 not in busy, 1 not in busy
         return tuple(now >= self.until[i] + self.damp.release_s for i in (0, 1))
 
     def _telemetry_problem(self, now: float, telemetry):
@@ -615,7 +681,14 @@ def main() -> int:
                                          'config folder, a path is used as given (default: rate_manual.yaml)')
     args, ros_args = parser.parse_known_args()
     p = Params.load(config_path(args.config) if args.config else default_config())
-    keys = KeyState(p)
+    xkeys = None
+    if str(p.get('keys', 'rates')) == 'held':
+        try:
+            xkeys = open_x11()
+        except RuntimeError as exc:
+            raise SystemExit(f'keys.rates held reads the X11 key state: {exc}. Over ssh or on Wayland use '
+                             f'keys.rates pulse or sticky')
+    keys = KeyState(p, xkeys.keycodes if xkeys else None)
     topic = str(p.get('rate_input', 'topic'))
     land_topic = str(p.get('session', 'land_topic'))
     if not sys.stdin.isatty():
@@ -651,6 +724,10 @@ def main() -> int:
         print(f'  Angle mode: one arrow tap = {angle.step_deg:g} deg of roll / pitch, kept (at most '
               f'{angle.max_deg:g}); level at the handover and on {keys.key_of["stop_turning"]}. One yaw tap = '
               f'{yaw_tap}.')
+    elif keys.held_keys:
+        print(f'  Held rates: a rate key turns {math.degrees(keys.rate_rp):g} deg/s roll / pitch, '
+              f'{math.degrees(keys.rate_yaw):g} deg/s yaw while it is held down (X11 key state; a tap at least '
+              f'{keys.tap_s:g} s); let go: 0.')
     elif keys.sticky:
         print(f'  Sticky rates: one press = {math.degrees(keys.step_rp):g} deg/s of roll / pitch rate, '
               f'{math.degrees(keys.step_yaw):g} deg/s of yaw rate; it stays on (the drone keeps turning) until you '
@@ -697,8 +774,12 @@ def main() -> int:
                         land_pub.publish(Empty())
                         sys.stdout.write(f'\r\x1b[KLand requested on {land_topic}\n')
                         next_status = now
+                if xkeys:      # the rate keys held now (rates: held)
+                    keys.held(now, xkeys.down())
             now = time.monotonic()
             if now >= next_pub:
+                if xkeys:
+                    keys.update(now, xkeys.down())
                 rates_sent, sent, state = keys.command(now, telemetry)
                 if sent is not None:
                     cmd_rates = rates_sent
@@ -738,6 +819,8 @@ def main() -> int:
         else:
             print('\nrate_keys stopped: no more commands (rate_manual hands back to PX4 after rate_input.timeout_s)')
         executor.shutdown()
+        if xkeys:
+            xkeys.close()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

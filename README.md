@@ -1266,8 +1266,10 @@ Every shell in the container: `source ros2_ws/install/setup.bash`.
 `rate_manual_sitl.yaml` with:
 - `rate_input.hold_last: true`: the last p, q, r, T keeps flying until a new command. It has no 0.3 s abort, and
   one message is enough.
-- `keys.rates: sticky`: an arrow or `j`/`l` steps that rate (0.5°/s roll / pitch, 2°/s yaw; a held key repeats)
-  and it stays on until `c`. `i`/`k` step T by 0.0005 (0.0067 m/s²) and it stays, `h` sets the hover thrust.
+- `keys.rates: held` (the user, 2026-12-15): an arrow or `j`/`l` turns that rate while it is held down (10°/s
+  roll / pitch, 20°/s yaw: `keys.rate_dps`), 0 once let go. It reads the X11 key state, as `twist_keys`, so
+  rate_keys needs the host's screen (`$DISPLAY`), not ssh. Thrust is the exception: `i`/`k` step T by 0.0005 and
+  it stays, `h` sets the hover thrust. (`sticky` instead: a rate key steps that rate and it stays on until `c`.)
 - Both holds off. Damped rates on instead (`keys.damping`, below).
 - Wide abort limits that a test rarely reaches: tilt 60°, height 0.3-30 m, fence 100 m.
 
@@ -1277,16 +1279,17 @@ rates** keep p, q, r and T yours and add damping on what they leave drifting, wh
 still gets only body rates and thrust):
 - `vertical`: T is the vertical thrust, and a vertical speed decays in 1 s. T above the hover thrust gives a
   steady climb (0.0067 m/s per `i`), not a growing one; a tilt doesn't cost height.
-- `level`: on an axis with no rate of yours (sticky: that axis at 0, e.g. after `c`), roll / pitch go back to
-  level. An axis with your rate on gets your rate as it is.
+- `level`: on an axis with no rate of yours (held: its key up), roll / pitch go back to level. An axis with your
+  rate on gets your rate as it is.
 - `brake`: the free axes lean against the horizontal speed (at most 5°), so a released drone stops where it is.
   There is no position hold.
 
-Press `c` and `h` and the drone levels, stops and stays near its height. Each part can be switched off in
-`keys.damping`: all off is the raw mode. The status line shows `damped: levels+brakes` (or which axes are yours,
-e.g. `your p, pitch levels+brakes`) and `T yours`, your T before the damping; p, q, r there in deg/s.
-It ends on `x`, `session.max_s` (300 s) or an abort limit; rate_keys' Ctrl-C asks for the landing first. A roll
-or pitch rate left on keeps rotating the drone until the 60° tilt abort; a yaw rate spins it in place. Without
+Let go of every key and the drone levels, stops and stays near its height (`h` first if T isn't at hover). Each part
+can be switched off in `keys.damping`: all off is the raw mode. The status line shows `damped: levels+brakes` (or
+which axes are yours, e.g. `your p, pitch levels+brakes`) and `T yours`, your T before the damping; p, q, r there in
+deg/s. It ends on `x`, `session.max_s` (300 s) or an abort limit; rate_keys' Ctrl-C asks for the landing first. A
+roll or pitch rate kept on (a held key, a published command) keeps rotating the drone until the 60° tilt
+abort; a yaw rate spins it in place. Without
 the keyboard, a few messages are enough:
 
 ```bash

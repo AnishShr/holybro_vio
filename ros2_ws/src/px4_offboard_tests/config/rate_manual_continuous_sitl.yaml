@@ -4,7 +4,8 @@
 # rate_manual_sitl.yaml with these changes, the rest as there (a change to rate_manual.yaml goes here too):
 #   rate_input.hold_last true    the last p, q, r, T keeps flying until a new command (no timeout_s abort):
 #                                one message is enough, and it stays on when the publisher stops
-#   keys.rates sticky            a rate key steps that rate (rate_step_dps) and it stays on until c
+#   keys.rates held              a rate key turns rate_dps (10 deg/s roll / pitch, 20 deg/s yaw) while it is
+#                                held down, 0 when let go (X11 key state); T stays where i / k put it
 #   keys.thrust_step 0.0005      fine thrust steps (the hover thrust is known to about that)
 #   keys.height_hold, keys.angle_mode off
 #   keys.damping on              damped rates: T is the vertical thrust and a vertical speed decays,
@@ -87,10 +88,13 @@ session:
 keys:
   publish_hz: 50            # commands per second, also between key presses
   status_hz: 10             # status line refresh: what is sent, and attitude / height / speed from PX4 (display only)
-  rate_dps: {roll_pitch: 30.0, yaw: 45.0}   # the rate of one key pulse (roll_pitch: only with angle mode off)
+  rate_dps: {roll_pitch: 10.0, yaw: 20.0}   # (held) the rate while a key is held (rate_manual_sitl.yaml: 30, 45;
+                                            # roll_pitch: angle mode off)
   pulse_s: 0.1              # one press = this long at that rate: 3 deg roll / pitch, 4.5 deg yaw per tap
-  rates: sticky             # pulse: a rate key turns rate_dps for pulse_s, then 0. sticky: it steps that rate by
-                            # rate_step_dps and the rate stays on until c
+  rates: held              # pulse: a rate key turns rate_dps for pulse_s, then 0. sticky: it steps that rate by
+                            # rate_step_dps and the rate stays on until c. held: rate_dps while the key is held
+                            # down, 0 when let go (X11 key state, as twist_keys' release x11: not over ssh)
+  tap_s: 0.15               # (rates: held) a quick tap turns at least this long
   rate_step_dps: {roll_pitch: 0.5, yaw: 2.0}    # (rates: sticky) one press; a held key repeats
   telemetry_max_age_s: 0.2  # height hold / angle mode: PX4's attitude (and local position, for the height hold)
                             # older than this = rate_keys sends nothing, so rate_manual hands back after
@@ -129,8 +133,8 @@ keys:
     vertical: true          # T_out = (T - hover_thrust x up speed / (g x vertical_time_constant_s)) / cos(tilt):
                             # T above hover gives a steady climb, not a growing one; a tilt doesn't cost height
     vertical_time_constant_s: 1.0   # a vertical speed decays with this. Steady climb = (T - hover) g this / hover
-    level: true             # roll / pitch back to level where no rate of yours is on (sticky: that axis at 0; pulse:
-                            # release_s after its last pulse)
+    level: true             # roll / pitch back to level where no rate of yours is on (held: its key up; sticky:
+                            # that axis at 0; pulse: release_s after its last pulse)
     level_p: 3.0            # (rad/s)/rad: the levelling loop (time constant 0.33 s; PX4's MC_ROLL_P is 4.0)
     level_rate_max_dps: 30.0  # within output_limits.rate_max_dps.roll_pitch
     brake: true             # (needs level) lean against the horizontal speed on the free axes: a released drone stops
