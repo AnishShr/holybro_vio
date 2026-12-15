@@ -491,6 +491,8 @@ tests). Fly each one in SITL first ("Offboard tests in SITL").
     turns the angle error into p, q from PX4's attitude (PX4's attitude control, as in Stabilized). `j`/`l` stay
     yaw-rate pulses. It holds the tilt, not the position: speed the drone has stays until you lean against it.
     `enabled: false`: the arrows are rate pulses again.
+  - Damped rates (`keys.damping`), off in the X650's configs: p, q, r, T stay yours, with damping on the vertical
+    speed and leveling / braking of axes you leave free ("Offboard tests in SITL", 7b).
   - They close their loops where rate_keys runs: on the X650 start it on the Jetson over ssh (it reads the ssh
     terminal's keys), not on the laptop over the Wi-Fi. With PX4's data older than `keys.telemetry_max_age_s`
     it sends nothing, and rate_manual hands back.
@@ -1266,11 +1268,23 @@ Every shell in the container: `source ros2_ws/install/setup.bash`.
   one message is enough.
 - `keys.rates: sticky`: an arrow or `j`/`l` steps that rate (0.5°/s roll / pitch, 2°/s yaw; a held key repeats)
   and it stays on until `c`. `i`/`k` step T by 0.0005 (0.0067 m/s²) and it stays, `h` sets the hover thrust.
-- Both holds off, so rate_keys sends only your p, q, r, T.
+- Both holds off. Damped rates on instead (`keys.damping`, below).
 - Wide abort limits that a test rarely reaches: tilt 60°, height 0.3-30 m, fence 100 m.
 
-No fixed T hovers for long: the hover thrust is known to about 0.0005, and T 0.0005 off climbs or sinks 1 m in
-~17 s, so trim with `i`/`k` while watching `up` in the status line (p, q, r there in deg/s).
+Without damping it couldn't be flown from the keyboard (the user, 2026-12-15): nothing pulls the drone back, so
+every error grows (T 0.0005 off: 1 m of height in ~17 s; a leftover 1° tilt: 0.17 m/s² sideways). **Damped
+rates** keep p, q, r and T yours and add damping on what they leave drifting, while PX4 flies rates only (PX4
+still gets only body rates and thrust):
+- `vertical`: T is the vertical thrust, and a vertical speed decays in 1 s. T above the hover thrust gives a
+  steady climb (0.0067 m/s per `i`), not a growing one; a tilt doesn't cost height.
+- `level`: on an axis with no rate of yours (sticky: that axis at 0, e.g. after `c`), roll / pitch go back to
+  level. An axis with your rate on gets your rate as it is.
+- `brake`: the free axes lean against the horizontal speed (at most 5°), so a released drone stops where it is.
+  There is no position hold.
+
+Press `c` and `h` and the drone levels, stops and stays near its height. Each part can be switched off in
+`keys.damping`: all off is the raw mode. The status line shows `damped: levels+brakes` (or which axes are yours,
+e.g. `your p, pitch levels+brakes`) and `T yours`, your T before the damping; p, q, r there in deg/s.
 It ends on `x`, `session.max_s` (300 s) or an abort limit; rate_keys' Ctrl-C asks for the landing first. A roll
 or pitch rate left on keeps rotating the drone until the 60° tilt abort; a yaw rate spins it in place. Without
 the keyboard, a few messages are enough:
@@ -1467,6 +1481,8 @@ on x86-64; the Jetson is aarch64 (ARM), and its own parts are untested ("Not tes
   rate_keys over ssh on the Jetson are untried. Its angle mode (2026-12-15): checked offline (signs, any heading,
   limits, stale data, hand-over on a simulated rigid body); its one SITL flight ended at the 4 m fence again (the
   user; no log yet, so whether the drift or the keys took it there is open).
-- rate_manual continuous (`rate_manual_continuous_sitl.yaml`, 2026-12-15): not flown; checked offline only (a
-  message held 20 s, land and `session.max_s` end it, sticky keys step, clamp and zero, pulse mode unchanged).
+- rate_manual continuous (`rate_manual_continuous_sitl.yaml`, 2026-12-15): raw, not flyable from the keyboard
+  (the user). Damped rates: not flown; checked offline on a simulated rigid body (a 0.0008 hover error gives a
+  steady 0.011 m/s; a drone let go at 0.67 m/s stops in 6 s at ≤ 5°; after `c` 0.002 m/s overshoot; a 12° roll
+  costs 4 cm of height; any heading; pulse mode's `release_s`; the config conflicts refused).
 - Loop closure.

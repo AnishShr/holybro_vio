@@ -20,7 +20,8 @@ but rate_manual as intended (README "What has been checked"); rate_manual rose o
 rate_keys got a height hold, flown in SITL 2026-12-15 (log 10_08_05 in data/sitl: height within 2 cm, i/k/h as
 set; the session ended at the 4 m fence from horizontal drift + arrow taps, handed back, PX4 landed). Stage 4
 (failures) otherwise not reported yet. rate_keys' angle mode added after that flight: ended at the 4 m fence
-again (the user, no log). Then rate_manual_continuous_sitl.yaml (hold_last, sticky rates): not flown.
+again (the user, no log). Then rate_manual_continuous_sitl.yaml (hold_last, sticky rates): raw p, q, r, T not
+flyable from the keyboard (the user); damped rates added (keys.damping): not flown.
 
 ## SITL validation (given to the user 2026-12-14; 2026-12-15: stages 0-3 pass, 4: only the fence abort seen)
 
@@ -101,7 +102,11 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
   Angle mode (`keys.angle_mode`, the user 2026-12-15 after the hold's flight drifted into the fence): arrows set a
   sticky roll / pitch target (1°/tap, max 5°), `c` levels; p, q = 2 x attitude_p (MC_ROLL_P/MC_PITCH_P 4.0) x
   vec(q^-1 q_sp), q_sp = (targets, current heading); r stays the yaw keys' pulses; targets 0 until the hand-over.
-  No xy hold on purpose (that is rate_teleop). Both holds: KeyState.command() checks PX4's data
+  No xy hold on purpose (that is rate_teleop). Damped rates (`keys.damping`, the user 2026-12-15 after raw
+  continuous p, q, r, T proved unflyable): T_out = (T - hover up/(g tau)) / cos tilt; free roll / pitch axes
+  (sticky: 0 steps; pulse: release_s after the last pulse) get level_p on the error to level or, with brake, to a
+  lean of -brake_p v (body forward / right, at most brake_tilt_max); busy axes pass your rate. Conflicts refused:
+  level/brake + angle_mode, vertical + height_hold, brake without level. All holds: KeyState.command() checks PX4's data
   (`keys.telemetry_max_age_s`) and vehicle_control_mode first, sends nothing otherwise (so rate_manual doesn't hand
   over, or hands back). On the X650: rate_keys on the Jetson over ssh, not the laptop.
   Its long design notes stay in the source package's CLAUDE.md. Needs `ROS_DOMAIN_ID=10` in the shell.
@@ -116,9 +121,9 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
   identical to the X650 files: a change to one goes into both. Exception, SITL only with no X650 file:
   `rate_manual_continuous_sitl.yaml` (the user 2026-12-15: continuous p, q, r, T, the fence rarely reached) =
   rate_manual_sitl.yaml + `rate_input.hold_last` true, `keys.rates` sticky (steps 0.5 / 2 °/s, all three configs;
-  3 / 10 was too coarse, the user), `thrust_step` 0.0005, both holds off, abort tilt 60°,
+  3 / 10 was too coarse, the user), `thrust_step` 0.0005, both holds off, `keys.damping` all on, abort tilt 60°,
   height 0.3-30 m, fence 100 m; a change to rate_manual.yaml goes into it too. The X650 configs keep
-  `hold_last: false` / `rates: pulse`.
+  `hold_last: false` / `rates: pulse` / damping off.
   hover_test, hover_and_move, teleop fly their X650 configs in SITL.
 - **Mocap** (replays only, `ground_truth:=mocap`; live runs just record `ground_truth.mocap_topic` when it comes):
   rigid body `holybro_x650` (to be created in Motive with `camera_link`'s axes;

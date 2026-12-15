@@ -114,6 +114,22 @@ keys:
     angle_max_deg: 5.0      # roll / pitch angle limit (0.86 m/s^2 sideways); both at it stay below abort.tilt_deg
     attitude_p: 4.0         # (rad/s)/rad: MC_ROLL_P / MC_PITCH_P (PX4 v1.17's defaults, as rate_hover_test's)
     rate_max_dps: 60.0      # |p|, |q| the angle loop may ask for (within output_limits.rate_max_dps)
+  # Damped rates (rate_keys.py docstring; the user, 2026-12-15): p, q, r and T stay yours, and while PX4 flies
+  # rates only rate_keys adds damping on what they leave drifting. level / brake not with angle_mode, vertical not
+  # with height_hold. Off in the X650's configs; on in rate_manual_continuous_sitl.yaml
+  damping:
+    vertical: false         # T_out = (T - hover_thrust x up speed / (g x vertical_time_constant_s)) / cos(tilt):
+                            # T above hover gives a steady climb, not a growing one; a tilt doesn't cost height
+    vertical_time_constant_s: 1.0   # a vertical speed decays with this. Steady climb = (T - hover) g this / hover
+    level: false            # roll / pitch back to level where no rate of yours is on (sticky: that axis at 0; pulse:
+                            # release_s after its last pulse)
+    level_p: 3.0            # (rad/s)/rad: the levelling loop (time constant 0.33 s; PX4's MC_ROLL_P is 4.0)
+    level_rate_max_dps: 30.0  # within output_limits.rate_max_dps.roll_pitch
+    brake: false            # (needs level) lean against the horizontal speed on the free axes: a released drone stops
+    brake_p: 1.0            # (m/s^2)/(m/s): braking per m/s of speed (the speed decays with about 1 s)
+    brake_tilt_max_deg: 5.0   # lean limit while braking (g tan 5 deg = 0.86 m/s^2); below abort.tilt_deg
+    release_s: 0.6          # (rates: pulse) levelling waits this long after an axis's last pulse: longer than the
+                            # keyboard's auto-repeat delay (~0.5 s), so a held key isn't fought
   # One key per action: a character, or up / down / left / right / space
   layout:
     pitch_down: up          # nose down: angle mode pitch angle - angle_step_deg (off: a q - pulse)

@@ -24,8 +24,9 @@ The configs in this package use (angle mode and height hold on; "off": without t
     Ctrl-C          quit: the commands stop and rate_manual hands back to PX4 after rate_input.timeout_s
                     (with rate_input.hold_last rate_keys first asks for the landing, as x: rate_manual would
                     otherwise keep flying the last command)
-rate_manual_continuous_sitl.yaml (SITL only) turns both holds off and makes the rate keys sticky (below): there
-Up / Down, Left / Right and j / l step the pitch, roll and yaw rate, and c sets all three to 0.
+rate_manual_continuous_sitl.yaml (SITL only) turns both holds off, makes the rate keys sticky and damps them (below):
+there Up / Down, Left / Right and j / l step the pitch, roll and yaw rate, i / k the thrust, and c sets all three
+rates to 0, after which the drone levels and brakes.
 Arrows instead of W A S D, and no Space: in CARLA-Air those keys wake its own drone controller when its window has
 focus, and P there toggles its physics.
 
@@ -38,6 +39,20 @@ keys.rates: sticky (the user, 2026-12-15; rate_manual_continuous_sitl.yaml) inst
 axis's rate by keys.rate_step_dps and the rate stays on, as T does with i / k: the drone keeps turning (a roll rate
 keeps rolling it) until you step it back or press c (all rates 0). Within output_limits.rate_max_dps. Angle mode
 still takes the arrows when it is on.
+
+Damped rates (keys.damping; the user, 2026-12-15, after continuous rates and thrust alone proved unflyable from the
+keyboard). p, q, r and T stay yours; while PX4 flies rates only rate_keys adds damping on what they leave drifting:
+    vertical   T is the vertical thrust: T_out = (T - hover x up speed / (g x tau)) / cos(tilt). A vertical speed
+               decays with tau (vertical_time_constant_s), so T above the hover thrust gives a steady climb of
+               (T - hover) g tau / hover m/s (0.0067 m/s per 0.0005), not a growing one, and a tilt doesn't cost
+               height
+    level      on an axis with no rate of yours (sticky: that axis at 0, e.g. after c; pulse: release_s after its last
+               pulse), roll / pitch go back to level: P on the attitude error (level_p, as AngleMode). An axis with
+               your rate on gets your rate as it is
+    brake      (with level) the free axes lean against the horizontal speed instead of level: brake_p (m/s^2)/(m/s),
+               at most brake_tilt_max_deg, so a released drone stops. No position hold: it stops where it is
+Let go of everything (c, h) and the drone levels, stops and stays near its height. Not with angle mode (level /
+brake) or the height hold (vertical).
 
 Rate_keys sends p, q, r and T only, whatever is on: PX4 gets body rates and thrust from it. The holds are loops
 rate_keys closes itself on PX4's attitude and local position, while PX4 flies rates only (vehicle_control_mode:
@@ -68,10 +83,11 @@ The status line (keys.status_hz) shows what is being sent and, from PX4, what th
 doesn't change the commands.
     T 0.7283 p+0.0 q+0.0 r+0.0 | hold 1.50 m | level | roll -0.2 pitch +0.1 | h 1.49 up -0.01 xy 0.06
     T thrust, p q r deg/s (what is sent) | the height hold: "hold <m>" the held height, "climb <m/s>" your climb
-    rate | angle mode: "level" or the target "roll <deg> pitch <deg>" | ("holds wait": PX4 isn't flying rates only
-    yet) | roll pitch deg | h height above PX4's local origin (the start spot) m, up vertical speed m/s (+ climbing),
-    xy horizontal speed m/s. "--" = no PX4 data in the last 0.5 s. "NOT SENDING (<why>)" in front: a hold's PX4 data
-    is missing or too old.
+    rate | angle mode: "level" or the target "roll <deg> pitch <deg>" | damping: "damped: levels+brakes" (or "your
+    p, pitch levels+brakes": which axes are yours), "T yours <T>" your thrust before the damping | ("holds wait": PX4
+    isn't flying rates only yet) | roll pitch deg | h height above PX4's local origin (the start spot) m, up
+    vertical speed m/s (+ climbing), xy horizontal speed m/s. "--" = no PX4 data in the last 0.5 s.
+    "NOT SENDING (<why>)" in front: a hold's PX4 data is missing or too old.
 """
 
 import argparse
@@ -93,9 +109,9 @@ from rclpy.signals import SignalHandlerOptions
 from std_msgs.msg import Empty
 
 if __package__:
-    from .rate_control import G, Params, clamp, heading_of, q_conj, q_mul
+    from .rate_control import G, Params, clamp, heading_of, q_conj, q_mul, roll_pitch_of
 else:  # run as a file next to rate_control.py
-    from rate_control import G, Params, clamp, heading_of, q_conj, q_mul
+    from rate_control import G, Params, clamp, heading_of, q_conj, q_mul, roll_pitch_of
 
 ACTIONS = ('pitch_down', 'pitch_up', 'roll_left', 'roll_right', 'yaw_left', 'yaw_right',
            'thrust_up', 'thrust_down', 'hover_thrust', 'stop_turning', 'land')
@@ -206,6 +222,11 @@ class KeyState:
                                     f'{timeout:.2f} s (publish at least 3 per timeout)')
         self.hold = HeightHold(k, self.hover, self.thrust_min, self.thrust_max)
         self.angle = AngleMode(k, o, p.section('abort'))
+        self.damp = Damping(k, o, p.section('abort'), self.hover, self.thrust_min, self.thrust_max)
+        if self.damp.level and self.angle.enabled:
+            k.fail(('damping', 'level'), 'not with angle_mode.enabled: both set p, q (use one)')
+        if self.damp.vertical and self.hold.enabled:
+            k.fail(('damping', 'vertical'), 'not with height_hold.enabled: both set T (use one)')
         self.cmode = None          # PX4's latest VehicleControlMode (the executor thread fills it in)
         self.engaged = False       # PX4 flies rates only (rate_manual's session): the holds run
 
@@ -221,8 +242,8 @@ class KeyState:
 
     @property
     def assisted(self) -> bool:
-        """A hold is on: rate_keys closes a loop on PX4's data (height hold, angle mode)."""
-        return self.hold.enabled or self.angle.enabled
+        """A hold is on: rate_keys closes a loop on PX4's data (height hold, angle mode, damping)."""
+        return self.hold.enabled or self.angle.enabled or self.damp.enabled
 
     def attach(self, node, p: Params) -> None:
         """The holds run only while PX4 flies rates only: PX4's vehicle_control_mode says when."""
@@ -297,19 +318,31 @@ class KeyState:
             return tuple(self.rate)
         return tuple(self.rate[i] if now < self.until[i] else 0.0 for i in range(3))
 
+    def free(self, now: float) -> tuple:
+        """(roll, pitch): no rate of yours on that axis, so damping may level it (sticky: the axis at 0; pulse:
+        damping.release_s after its last pulse, so a held key's auto-repeat gap isn't fought)."""
+        if self.sticky:
+            return self.steps[0] == 0, self.steps[1] == 0
+        return tuple(now >= self.until[i] + self.damp.release_s for i in (0, 1))
+
     def _telemetry_problem(self, now: float, telemetry):
         """Why the holds can't run on PX4's data now, or None."""
         if telemetry.att is None:
             return 'no PX4 attitude yet'
         if now - telemetry.att_t > self.max_age:
             return f'PX4 attitude {now - telemetry.att_t:.2f} s old'
-        if self.hold.enabled:
-            if telemetry.lpos is None:
+        if self.hold.enabled or self.damp.vertical or self.damp.brake:
+            lpos = telemetry.lpos
+            if lpos is None:
                 return 'no PX4 local position yet'
             if now - telemetry.lpos_t > self.max_age:
                 return f'PX4 local position {now - telemetry.lpos_t:.2f} s old'
-            if not (telemetry.lpos.z_valid and telemetry.lpos.v_z_valid):
+            if self.hold.enabled and not (lpos.z_valid and lpos.v_z_valid):
                 return 'PX4 height / vertical speed not valid'
+            if self.damp.vertical and not lpos.v_z_valid:
+                return 'PX4 vertical speed not valid'
+            if self.damp.brake and not lpos.v_xy_valid:
+                return 'PX4 horizontal speed not valid'
         if self.cmode is None:
             return 'no vehicle_control_mode from PX4 yet'
         return None
@@ -340,6 +373,13 @@ class KeyState:
         elif self.hold.enabled:
             thrust, state = self.hold.update(now, telemetry.lpos, q)
             states.append(state)
+        if rates_only and self.damp.enabled:   # your p, q, r, T, damped (Damping)
+            free = self.free(now)
+            if self.damp.vertical:
+                thrust = self.damp.thrust(thrust, telemetry.lpos, q)
+            if self.damp.level:
+                rates[0], rates[1] = self.damp.rates(q, telemetry.lpos, rates[:2], free)
+            states.append(self.damp.text(free, self.thrust))
         if self.angle.enabled:         # the angle loop runs before the handover too (level): its first command
             rates[0], rates[1] = self.angle.rates(q)   # after it is already the levelling one
             if rates_only:
@@ -460,6 +500,79 @@ class AngleMode:
         return 'level' if roll == 0.0 and pitch == 0.0 else f'roll {roll:+.1f} pitch {pitch:+.1f} deg'
 
 
+class Damping:
+    """keys.damping, damped rates (the user, 2026-12-15): your p, q, r and T stay the commands, and while PX4 flies
+    rates only rate_keys adds damping on what they leave drifting (module docstring). KeyState checks PX4's data and
+    the control mode first, and says which axes are free of your rates."""
+
+    def __init__(self, k: Params, o: Params, abort: Params, hover: float, thrust_min: float, thrust_max: float):
+        d = k.section('damping')
+        self.vertical = d.flag('vertical')
+        self.tau_z = d.positive('vertical_time_constant_s')
+        self.level = d.flag('level')
+        self.level_p = d.positive('level_p')
+        self.level_rate_max = math.radians(d.positive('level_rate_max_dps'))
+        self.brake = d.flag('brake')
+        self.brake_p = d.positive('brake_p')
+        self.brake_tilt_max = math.radians(d.positive('brake_tilt_max_deg'))
+        self.release_s = d.not_negative('release_s')
+        if self.brake and not self.level:
+            d.fail(('brake',), 'needs level: true (the brake leans the drone through the levelling loop)')
+        if self.level_rate_max > math.radians(o.positive('rate_max_dps', 'roll_pitch')):
+            d.fail(('level_rate_max_dps',), 'must not exceed output_limits.rate_max_dps.roll_pitch')
+        if math.degrees(self.brake_tilt_max) >= abort.positive('tilt_deg'):
+            d.fail(('brake_tilt_max_deg',), 'must be below abort.tilt_deg')
+        self.hover, self.thrust_min, self.thrust_max = hover, thrust_min, thrust_max
+
+    @property
+    def enabled(self) -> bool:
+        return self.vertical or self.level
+
+    def thrust(self, thrust: float, lpos, q) -> float:
+        """Your T as the vertical thrust, less hover x (up speed) / (g x tau): a vertical speed decays with tau, so
+        T above hover gives a steady climb ((T - hover) g tau / hover m/s), not a growing one."""
+        w, x, y, z = q
+        cos_tilt = max(1.0 - 2.0 * (x * x + y * y), 0.5)            # body z against the vertical
+        up = -float(lpos.vz)
+        return clamp((thrust - self.hover * up / (G * self.tau_z)) / cos_tilt, self.thrust_min, self.thrust_max)
+
+    def lean(self, lpos, q) -> tuple:
+        """Roll, pitch target [rad] for the free axes: level, or (brake) leaning against the horizontal speed with
+        brake_p (m/s^2)/(m/s), at most brake_tilt_max."""
+        if not self.brake:
+            return 0.0, 0.0
+        ax, ay = -self.brake_p * float(lpos.vx), -self.brake_p * float(lpos.vy)    # NED m/s^2 wanted
+        n, top = math.hypot(ax, ay), G * math.tan(self.brake_tilt_max)
+        if n > top:
+            ax, ay = ax * top / n, ay * top / n
+        yaw = heading_of(q)
+        forward = ax * math.cos(yaw) + ay * math.sin(yaw)
+        right = -ax * math.sin(yaw) + ay * math.cos(yaw)
+        return math.atan2(right, G), -math.atan2(forward, G)       # right side down / nose down accelerate there
+
+    def rates(self, q, lpos, yours, free) -> tuple:
+        """p, q [rad/s]: yours where you set a rate; on a free axis P on the attitude error to the lean target (as
+        AngleMode; the busy axis's target is its current angle, so only the free axis is corrected)."""
+        roll, pitch = roll_pitch_of(q)
+        lean = self.lean(lpos, q)
+        q_sp = q_from_euler(lean[0] if free[0] else roll, lean[1] if free[1] else pitch, heading_of(q))
+        qe = q_mul(q_conj(q), q_sp)
+        if qe[0] < 0.0:
+            qe = tuple(-v for v in qe)
+        return tuple(clamp(2.0 * self.level_p * qe[i + 1], -self.level_rate_max, self.level_rate_max) if free[i]
+                     else yours[i] for i in (0, 1))
+
+    def text(self, free, thrust: float) -> str:
+        parts = []
+        if self.level:
+            does = 'levels+brakes' if self.brake else 'levels'
+            parts.append(f'{does}' if free[0] and free[1] else 'your p, q' if not (free[0] or free[1])
+                         else f'your q, roll {does}' if free[0] else f'your p, pitch {does}')
+        if self.vertical:
+            parts.append(f'T yours {thrust:.4f}')
+        return 'damped: ' + ', '.join(parts)
+
+
 class Telemetry:
     """PX4's attitude and local position, for the status line and rate_keys' height hold (the executor thread fills
     it in; the times are arrival times, time.monotonic)."""
@@ -551,6 +664,13 @@ def main() -> int:
     if keys.hold_last:
         print('  rate_manual keeps flying the last command when rate_keys stops (rate_input.hold_last): Ctrl-C '
               'here asks for the landing first.')
+    damp = keys.damp
+    if damp.enabled:
+        print('  Damped rates, while PX4 flies rates only: ' + '; '.join(
+            ([f'T is the vertical thrust, a vertical speed decays in {damp.tau_z:g} s (one thrust step = '
+              f'{keys.step * G * damp.tau_z / keys.hover:.4f} m/s of climb)'] if damp.vertical else []) +
+            ([f'roll / pitch level{" and brake" if damp.brake else ""} where no rate of yours is on'
+              f'{" (c: all)" if keys.sticky else ""}'] if damp.level else [])) + '.')
     if keys.assisted:
         print(f'  Nothing is sent while PX4\'s data is older than {keys.max_age:g} s.')
     print(keys.help())
@@ -589,9 +709,9 @@ def main() -> int:
                     pub.publish(msg)
                 if keys.engaged != engaged:
                     engaged = keys.engaged
-                    holding = ([f'height {hold.target:.2f} m'] if hold.enabled else []) + \
-                        (['level'] if angle.enabled else [])
-                    sys.stdout.write('\r\x1b[K' + (f'PX4 flies rates only: holding {", ".join(holding)}\n'
+                    holding = ([f'holding height {hold.target:.2f} m'] if hold.enabled else []) + \
+                        (['level'] if angle.enabled else []) + (['damped rates'] if keys.damp.enabled else [])
+                    sys.stdout.write('\r\x1b[K' + (f'PX4 flies rates only: {", ".join(holding)}\n'
                                                    if engaged else 'PX4 flies by itself again\n'))
                 next_pub = max(next_pub + period, now)
             if now >= next_status:
