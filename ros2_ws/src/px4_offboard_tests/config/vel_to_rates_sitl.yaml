@@ -3,7 +3,7 @@
 # in SITL: PX4 v1.17.0's simulator (make px4_sitl gz_x500) on an x86 computer, this node and the agent
 # (agent_sitl.yaml) in the Docker image (README "Offboard tests in SITL"). A copy of vel_to_rates.yaml, the X650's,
 # with gz_x500's own hover_thrust: change anything else in both. Every key is required.
-# jetson_x650, new: not flown in SITL yet.
+# Flown in SITL 2026-12-15 (the user's x86 computer).
 #
 # Take off to about 1.5 m (QGC's take-off climbs to MIS_TAKEOFF_ALT: param set MIS_TAKEOFF_ALT 1.5 in pxh>), then
 # switch to Offboard. cmd_vel then flies between 0.8 and 2.5 m and within 3 m of PX4's local origin, in SITL where
@@ -111,7 +111,7 @@ keyboard:
 controller:
   type: px4_cascade
   params:
-    hover_thrust: SET-ME    # gz_x500's normalized hover thrust (not the X650's), as in rate_hover_test_sitl.yaml
+    hover_thrust: 0.72878   # gz_x500's normalized hover thrust (not the X650's), as in rate_hover_test_sitl.yaml
                             # (README "Offboard tests in SITL"). Not a number = the tool refuses to start
     tilt_max_deg: 20.0
     position_p: {xy: 0.95, z: 1.0}          # MPC_XY_P, MPC_Z_P

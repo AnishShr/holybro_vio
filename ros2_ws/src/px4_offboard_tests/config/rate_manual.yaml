@@ -1,4 +1,5 @@
-# Settings for rate_manual (and its keyboard rate_keys: you send p, q, r and T, no controller runs)
+# Settings for rate_manual (and its keyboard rate_keys: you send p, q, r and T, or p, q, r and a climb rate with
+# rate_keys' height hold; no controller runs in rate_manual)
 # on the Holybro X650 (Pixhawk 6X on the Pixhawk Jetson Baseboard, PX4 v1.17.0) from its Jetson Orin Nano
 # (ROS 2 Humble, px4_msgs release/1.17: this repository's submodule; the uXRCE-DDS agent: agent.launch.py).
 # Every key is required. jetson_x650, new: not flown on the X650 yet. PX4 setup (parameters, COM_OF_LOSS_T,
@@ -78,9 +79,25 @@ keys:
   status_hz: 10             # status line refresh: what is sent, and attitude / height / speed from PX4 (display only)
   rate_dps: {roll_pitch: 30.0, yaw: 45.0}   # the rate of one key pulse
   pulse_s: 0.1              # one press = this long at that rate: 3 deg roll / pitch, 4.5 deg yaw per tap
-  hover_thrust: SET-ME      # T at start and on h: the X650's normalized hover thrust, as in rate_hover_test.yaml
-                            # (README "Hover thrust"). Not a number = rate_keys refuses to start
-  thrust_step: 0.01         # one press of i / k: 9.81 * 0.01 / hover_thrust m/s^2 up / down (0.13 at 0.74)
+  hover_thrust: SET-ME      # the X650's normalized hover thrust, as in rate_hover_test.yaml (README "Hover
+                            # thrust"): T before the handover and the height hold's feed-forward (hold off: T at
+                            # start and on h). Not a number = rate_keys refuses to start
+  thrust_step: 0.01         # height hold off: one i / k = T +- this (9.81 * 0.01 / hover_thrust m/s^2, 0.13 at 0.74)
+  # Height hold (rate_keys.py docstring): while PX4 flies rates only, rate_keys sets T from PX4's height and
+  # vertical speed (PX4's altitude control, z only), so the drone holds its height; p, q, r stay yours. i / k set
+  # a climb rate, h holds the height the drone is at. false: T is yours (hover_thrust, thrust_step) and the height
+  # drifts: 0.001 off the real hover thrust leaves the 0.5-3.0 m band in 12-15 s
+  height_hold:
+    enabled: true
+    climb_step_mps: 0.1     # one i / k: the climb rate up / down by this; it stays there (h: 0, hold)
+    climb_max_mps: 0.5      # limit of the climb rate, yours and the hold's
+    position_p: 1.0         # (m/s)/m: MPC_Z_P (PX4 v1.17's defaults, as rate_hover_test's px4_cascade)
+    velocity_p: 4.0         # (m/s^2)/(m/s): MPC_Z_VEL_P_ACC
+    velocity_i: 2.0         # (m/s^2)/m: MPC_Z_VEL_I_ACC
+    velocity_i_max: 3.0     # m/s^2, integrator limit (covers a hover_thrust error of ~30 %)
+    telemetry_max_age_s: 0.2  # PX4's attitude or local position older than this: rate_keys sends nothing, so
+                              # rate_manual hands back after rate_input.timeout_s. On the X650 run rate_keys on
+                              # the Jetson (ssh): the loop then doesn't wait on the Wi-Fi
   # One key per action: a character, or up / down / left / right / space
   layout:
     pitch_down: up          # q -, nose down
@@ -89,8 +106,8 @@ keys:
     roll_right: right       # p +, right side down
     yaw_left: j             # r -, nose left
     yaw_right: l            # r +, nose right
-    thrust_up: i            # T + thrust_step, stays there
-    thrust_down: k          # T - thrust_step, stays there
-    hover_thrust: h         # T back to hover_thrust
+    thrust_up: i            # hold: climb rate + climb_step_mps (off: T + thrust_step); it stays there
+    thrust_down: k          # hold: climb rate - climb_step_mps (off: T - thrust_step); it stays there
+    hover_thrust: h         # hold: climb rate 0, hold the height it is at (off: T back to hover_thrust)
     stop_turning: c         # all rates 0 now
     land: x                 # end the session: PX4 holds the spot, then lands on it

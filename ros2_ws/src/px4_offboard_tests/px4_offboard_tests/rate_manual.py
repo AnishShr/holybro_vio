@@ -7,8 +7,10 @@ PX4 lands at the end.
         --> rate_supervisor (checks, output limits, heartbeat) --> /fmu/in/vehicle_rates_setpoint --> PX4
 
 No controller runs here: no position, velocity or attitude loop. You fly it as in PX4's Acro mode. A rate turns
-the drone while it is sent, and 0 stops the turn but keeps the tilt. T is the collective thrust (about 0.744 hovers
-the x500_d435i: more climbs, less sinks, and a tilted drone needs more to hold its height).
+the drone while it is sent, and 0 stops the turn but keeps the tilt. T is the collective thrust (keys.hover_thrust
+hovers the drone: more climbs, less sinks, and a tilted drone needs more to hold its height). No fixed T holds the
+height for long (0.001 off leaves the 0.5-3.0 m band in 12-15 s), so rate_keys has a height hold
+(keys.height_hold): it sets T from PX4's height and vertical speed, and only p, q, r are yours.
 
 Input: px4_msgs/msg/VehicleRatesSetpoint on rate_input.topic, with the fields PX4 itself uses:
     roll, pitch, yaw   body rates p, q, r [rad/s], FRD: + = right side down, nose up, nose right
@@ -26,8 +28,8 @@ altitude error limits don't apply: there is no reference position.
 
     ros2 launch px4_offboard_tests rate_manual.launch.py [config:=...] [dry_run:=true | monitor:=true]
     ros2 run px4_offboard_tests rate_keys                   # own terminal: the keyboard (see rate_keys.py)
-    # or by hand, e.g. level hover thrust, no turning:
-    ros2 topic pub -r 50 /rate_manual/cmd px4_msgs/msg/VehicleRatesSetpoint "{thrust_body: [0.0, 0.0, -0.744]}"
+    # or by hand, e.g. no turning at gz_x500's hover thrust (SITL; the X650's: keys.hover_thrust of rate_manual.yaml):
+    ros2 topic pub -r 50 /rate_manual/cmd px4_msgs/msg/VehicleRatesSetpoint "{thrust_body: [0.0, 0.0, -0.729]}"
 
 Runs without the package too (only px4_msgs sourced), with rate_supervisor.py and rate_control.py in its folder:
     python3 rate_manual.py --config <yaml> [--dry-run | --monitor]

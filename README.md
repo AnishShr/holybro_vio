@@ -242,7 +242,7 @@ Indoors (no GPS) PX4 would need an external position instead (mocap or the VIO i
 ## Hover thrust (before any rate flight)
 
 The rate tools rate_hover_test, rate_teleop and vel_to_rates fly with their own controller and need the X650's
-normalized hover thrust; rate_manual's keyboard rate_keys starts its thrust there. Their configs hold
+normalized hover thrust; so does rate_manual's keyboard rate_keys, for its height hold. Their configs hold
 `hover_thrust: SET-ME`, and they (rate_keys for rate_manual) refuse to start until it is a number. Measure it:
 
 1. Fly a Position-mode hover with the RC, ~30 s, with the battery and payload of the tests (the first flight, step 5
@@ -473,7 +473,7 @@ tests). Fly each one in SITL first ("Offboard tests in SITL").
 | 4 | `rate_hover_test` | take-off by PX4, then body rates + thrust from this package's controller: hover and steps, hand back, land | `rate_hover_test.launch.py` | |
 | 5 | `rate_teleop` | the same take-off, then cmd_vel through the rate controller | `rate_teleop.launch.py` | `twist_keys --config rate_teleop.yaml` or `teleop_twist_keyboard` |
 | 6 | `vel_to_rates` | cmd_vel → rates + thrust only while PX4 is in Offboard (RC takes off, switches, lands) | `vel_to_rates.launch.py` | `twist_keys --config vel_to_rates.yaml` |
-| 7 | `rate_manual` | your p, q, r and T, no controller | `rate_manual.launch.py` | `rate_keys` |
+| 7 | `rate_manual` | your p, q, r, and a climb rate (rate_keys' height hold) or T; no controller | `rate_manual.launch.py` | `rate_keys` |
 
 - Rates 4-7 need the hover thrust ("Hover thrust").
 - The X650 configs: PX4 v1.17 topic names (`_v1`), take-off 1 m (hover) or 1.5 m (teleop, manual), abort band
@@ -481,6 +481,12 @@ tests). Fly each one in SITL first ("Offboard tests in SITL").
 - The keyboards (`twist_keys` reads the X11 key state) run on the laptop: only cmd_vel crosses the Wi-Fi, and a lost
   stream brakes and holds (`cmd_vel.timeout_s`), or aborts for rate_manual (0.3 s). Over ssh on the Jetson use
   `release: timing`. The laptop must see the Jetson's topics ("DDS").
+- rate_keys' height hold (`keys.height_hold`, on in both configs): no fixed T holds a height for long (0.001 off
+  leaves the 0.5-3.0 m band in 12-15 s), so rate_keys sets T from PX4's height and vertical speed (PX4's altitude
+  control) while PX4 flies rates only; `i`/`k` set a climb rate, `h` holds the height it is at, p, q, r stay yours.
+  It closes that loop where it runs: on the X650 start rate_keys on the Jetson over ssh (it reads the ssh
+  terminal's keys), not on the laptop over the Wi-Fi. With PX4's data older than `telemetry_max_age_s` it sends
+  nothing, and rate_manual hands back. `enabled: false`: T is yours again (`thrust_step`).
 
 ## Run (on the Jetson, over ssh)
 
@@ -1182,9 +1188,9 @@ ros2 topic echo --once /fmu/out/vehicle_status_v1
   container's shells are on 10 (compose.yaml). Without it the agent connects, but no shell sees `/fmu/...`.
 - PX4's SITL sends to 127.0.0.1:8888 (its `UXRCE_DDS_AG_IP` default). `-p 127.0.0.1:8888:8888/udp` forwards that port
   of the host, for the host itself only, into the container. `agent_sitl.yaml` is `agent.yaml` with that address.
-- If the agent never logs "session established" (the agent through Docker's forwarding hasn't been tried), start the
-  container on the host's network instead, with another ROS 2 domain on both sides, so that the tests' topics can't
-  reach a drone on the computer's network: `ROS_DOMAIN_ID=42 make px4_sitl gz_x500`, and
+- If the agent never logs "session established" (the forwarding worked on 2026-12-15), start the container on the
+  host's network instead, with another ROS 2 domain on both sides, so that the tests' topics can't reach a drone
+  on the computer's network: `ROS_DOMAIN_ID=42 make px4_sitl gz_x500`, and
 
   ```bash
   docker run --rm -it --user "$(id -u):$(id -g)" --network host -e ROS_DOMAIN_ID=42 -e DISPLAY -e QT_X11_NO_MITSHM=1 \
@@ -1213,6 +1219,9 @@ one goes into both.
    (`ros2_ws/src/px4_offboard_tests/config/`). The build links the installed configs to these files
    (`--symlink-install`): no build needed after an edit.
 
+Measured 2026-12-15 and in the configs: 0.72878 (`hover_thrust_estimate`; rate_hover_test's hover then: 0.728).
+Measure it again if PX4 or the model changes.
+
 **Flying them:** the order of "Offboard tests", each one first with `dry_run:=true` (hover_and_move: `--dry-run`).
 Every shell in the container: `source ros2_ws/install/setup.bash`.
 
@@ -1236,6 +1245,8 @@ Every shell in the container: `source ros2_ws/install/setup.bash`.
 - rate_teleop and rate_manual flown to the fence (4 m) and out of the height band (0.5-3.0 m): the tool aborts and
   hands back to PX4.
 - rate_hover_test's mean thrust per segment against `hover_thrust`.
+- rate_manual with the height hold: it holds the hand-over height with no key pressed, `i`/`k` climb and sink at
+  `climb_step_mps` per press, `h` stops and holds; with `enabled: false` it leaves the band within ~15 s.
 
 **What SITL doesn't check:** the link to the Pixhawk (the baseboard's Ethernet) and the agent on the Jetson, the
 X650's dynamics and hover thrust, the GPS's wander (SITL's barely wanders), the Jetson's load with the VIO running.
@@ -1387,6 +1398,14 @@ on x86-64; the Jetson is aarch64 (ARM), and its own parts are untested ("Not tes
   - `px4_gt.py` and the laptop's window (no `gt:=`), Jazzy: a real ground robot's odometry published both as the VIO
     pose and as VehicleLocalPosition (the frame turned 40°): the window draws PX4's line on the VIO's, VIO - PX4
     0.00 m over 95 m. A replay with `ground_truth:=px4` has not run: no bag with PX4's position and the camera yet.
+- SITL, 2026-12-15, on the user's other x86 computer ("Offboard tests in SITL": PX4 v1.17.0 `gz_x500` on the
+  host, the agent and the tools in the Docker image; the agent reached PX4 through `-p 127.0.0.1:8888:8888/udp`):
+  hover_test, hover_and_move, teleop, rate_hover_test, rate_teleop and vel_to_rates fly as intended (the user).
+  rate_hover_test: PX4 confirmed rates-only control after 288 ms; the hover's mean thrust 0.728 (PX4's
+  `hover_thrust_estimate` 0.72878); the 0.3 m steps up, forward and right and back stayed within 0.36 m and 2.5° of
+  tilt, the 30° yaw step and back within 1.5° of tilt; it handed back and landed. rate_manual, with rate_keys
+  sending the hover thrust and no key pressed, rose out of the band: open loop, no fixed T holds a height (hence
+  rate_keys' height hold, not flown yet).
 
 ## Not tested / open
 
@@ -1405,6 +1424,6 @@ on x86-64; the Jetson is aarch64 (ARM), and its own parts are untested ("Not tes
   GT (`/holybro_vio/gt_camera_pose`, a replay's); PX4's is drawn only by the window.
 - Feeding the VIO to PX4 (`/fmu/in/vehicle_visual_odometry`): not needed while PX4 flies on its GPS; only for
   flights without GPS (indoors).
-- The offboard tests in SITL ("Offboard tests in SITL"): not flown with this branch; the agent through Docker's port
-  forwarding (`-p 127.0.0.1:8888:8888/udp`) and gz_x500's hover thrust are untried.
+- rate_keys' height hold (2026-12-15): not flown, in SITL or on the X650. Checked offline only (signs, limits,
+  stale data, hand-over and hand-back on a simulated vertical axis).
 - Loop closure.

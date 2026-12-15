@@ -1,7 +1,7 @@
 # agent.launch.py in SITL: PX4 v1.17.0's simulator (make px4_sitl gz_x500) on an x86 computer, this agent in the
 # Docker image (README "Offboard tests in SITL"). The X650's settings are agent.yaml. Every key is required.
 # The ROS 2 domain is PX4's UXRCE_DDS_DOM_ID, which v1.17's SITL sets from the ROS_DOMAIN_ID that make ran with
-# (ROS_DOMAIN_ID=10 make ...: the container's shells are on 10). jetson_x650, new: not run in SITL yet.
+# (ROS_DOMAIN_ID=10 make ...: the container's shells are on 10). Runs in SITL (2026-12-15).
 agent:
   executable: ~/microxrcedds_agent/bin/MicroXRCEAgent   # setup.yaml agent.root + bin/
   library_path: ~/microxrcedds_agent/lib                # its own Fast-DDS 2.14 (not ROS's), put first on LD_LIBRARY_PATH

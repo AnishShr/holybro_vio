@@ -2,7 +2,7 @@
 # in SITL: PX4 v1.17.0's simulator (make px4_sitl gz_x500) on an x86 computer, this node and the agent
 # (agent_sitl.yaml) in the Docker image (README "Offboard tests in SITL"). A copy of rate_hover_test.yaml, the
 # X650's, with gz_x500's own hover_thrust: change anything else in both. Every key is required.
-# jetson_x650, new: not flown in SITL yet.
+# Flown in SITL 2026-12-15 (the user's x86 computer): all 8 steps, the hover's mean thrust 0.728.
 
 # PX4 v1.17 adds _v<N> to topics whose message has MESSAGE_VERSION > 0: VehicleLocalPosition and VehicleStatus are
 # version 1; VehicleAttitude, VehicleControlMode, VehicleRatesSetpoint and the rest are version 0.
@@ -82,11 +82,11 @@ controller:
   # px4_cascade: PX4 v1.17's loop structure and default gains (parameter names in the comments), so the response
   # should look like PX4's own position control
   params:
-    hover_thrust: SET-ME    # gz_x500's normalized hover thrust (not the X650's): measure it in SITL (README
-                            # "Offboard tests in SITL": a hover, then listener hover_thrust_estimate in pxh>).
-                            # Not a number = the tool refuses to start. 0.14 too low made the drone sink 0.31 m
-                            # after the handover. The script reports the mean thrust of each segment: put the
-                            # hover's here if it differs
+    hover_thrust: 0.72878   # gz_x500's normalized hover thrust (not the X650's), measured in SITL 2026-12-15 (README
+                            # "Offboard tests in SITL": a hover, then listener hover_thrust_estimate in pxh>); this
+                            # tool's hover then: mean thrust 0.728. Not a number = the tool refuses to start.
+                            # 0.14 too low made the drone sink 0.31 m after the handover. The script reports the
+                            # mean thrust of each segment: put the hover's here if it differs
     tilt_max_deg: 20.0      # tilt the controller may ask for (MPC_TILTMAX_AIR is 45)
     position_p: {xy: 0.95, z: 1.0}          # (m/s)/m: MPC_XY_P, MPC_Z_P
     velocity_max: {xy: 0.5, z: 0.3}         # m/s, caps the velocity setpoint

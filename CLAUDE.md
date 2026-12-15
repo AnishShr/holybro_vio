@@ -9,23 +9,24 @@ and the offboard tests. `replay.launch.py` runs either estimator again on a reco
 (PX4's or the mocap's, any topic of that type). User docs: `README.md` (the only one). The user (2026-12-10): this
 branch is for the X650 + Jetson Orin Nano only: no other drone or companion in its files.
 
-## Status (2026-12-14)
+## Status (2026-12-15)
 
 Written; nothing has run on the X650 or on a Jetson. Built and replayed in the laptop's vio_humble container (x86-64)
 with Ceres 2.1 and again with Ubuntu's 2.0 (README "What has been checked"). The Jetson is aarch64: the ONNX Runtime
 build from source, JetPack's CUDA/cuDNN paths, arm64 apt packages and librealsense on arm64 are unchecked. The Docker
 image (`docker/`) is x86-64 only; the user built it on another x86 computer and it works there (2026-12-14). The
-offboard tests in SITL on that computer (README "Offboard tests in SITL"): pushed e420518 2026-12-14, not run; the
-user validates them by the stages below.
+offboard tests in SITL on that computer (README "Offboard tests in SITL", pushed e420518): flown 2026-12-15, all
+but rate_manual as intended (README "What has been checked"); rate_manual rose out of the band open loop, so
+rate_keys got a height hold (2026-12-15, not flown yet). Stage 4 (failures) not reported yet.
 
-## SITL validation (given to the user 2026-12-14, results pending)
+## SITL validation (given to the user 2026-12-14; 2026-12-15: stages 0-3 pass but rate_manual, 4 pending)
 
 In order, each stage only after the one before passes; each separates one link of the chain:
 0. **Install**: `git pull`; in the container `./setup_workspace.py --config setup.yaml build`;
    `ros2_ws/install/px4_offboard_tests/share/px4_offboard_tests/config` lists the five `*_sitl.yaml`.
 1. **PX4 alone**: `ROS_DOMAIN_ID=10 make px4_sitl gz_x500` → x500 in Gazebo, `pxh>`; `param show UXRCE_DDS_DOM_ID`
    = 10; QGC "Ready to fly" (`commander check` in `pxh>` if it won't arm).
-2. **PX4 → agent** (the untested part: uXRCE-DDS through Docker's `-p 127.0.0.1:8888:8888/udp`):
+2. **PX4 → agent** (uXRCE-DDS through Docker's `-p 127.0.0.1:8888:8888/udp`; works, the user 2026-12-15):
    `agent.launch.py config:=agent_sitl.yaml dry_run:=true` (no address warning), then for real → "session
    established" + topics created; another shell: `ros2 topic list | grep fmu` (`_v1` names), `ros2 topic hz
    /fmu/out/vehicle_local_position_v1`, `xy_valid`/`z_valid` true. Isolation: the host's
@@ -37,7 +38,8 @@ In order, each stage only after the one before passes; each separates one link o
    within 0.8 s); measure gz_x500's hover thrust (README steps) into the four `_sitl` files; rate_hover_test (all
    steps, no abort, hands back, lands; hover segment's mean thrust ≈ `hover_thrust`, else use the printed one and
    rerun); rate_teleop + twist_keys (numpad flies, letting go holds); vel_to_rates + twist_keys (active only in
-   Offboard, `x` → Hold); rate_manual + rate_keys (p, q, r, T respond, `h` → hover thrust).
+   Offboard, `x` → Hold); rate_manual + rate_keys with the height hold (holds the hand-over height with no
+   key, `i`/`k` climb/sink, `h` holds, p, q, r respond, `x` lands).
 4. **Failures** (README "Worth trying here first"): keyboard stopped, agent stopped, rate_teleop / rate_manual past
    the 4 m fence and out of the 0.5-3.0 m band → the tool's own brake-and-hold or abort-and-hand-back, the drone
    held or landed.
@@ -62,11 +64,11 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
   isn't fed to PX4. Indoors (mocap lab) PX4 has no position: RC flights in Stabilized/Altitude only.
 - **Camera**: D435i on the Jetson's USB 3, infra1 + infra2 640x360x15, IMU ~200 Hz united, projector off, exposure
   6000 us / gain 16 (the lab's; outdoors may need less: td shifts by about -(change)/2).
-- **Laptop**: QGC, the keyboards (twist_keys, rate_keys, teleop_twist_keyboard), the mocap client (Jazzy,
-  `tools/mocap_laptop.launch.py`), copies of the runs, replays and plots. It sees the Jetson's topics on domain 10;
-  if its multicast leaves by another network (the lab cable as default route), the profile `fastdds_laptop.xml`
-  (unicast to the Jetson, `maxInitialPeersRange` 30, `non_blocking_send`) is the fix, not `ROS_STATIC_PEERS` (that
-  only reaches the first 4 DDS participants on the other side).
+- **Laptop**: QGC, the keyboards (twist_keys, teleop_twist_keyboard; rate_keys over ssh on the Jetson), the mocap
+  client (Jazzy, `tools/mocap_laptop.launch.py`), copies of the runs, replays and plots. It sees the Jetson's
+  topics on domain 10; if its multicast leaves by another network (the lab cable as default route), the profile
+  `fastdds_laptop.xml` (unicast to the Jetson, `maxInitialPeersRange` 30, `non_blocking_send`) is the fix, not
+  `ROS_STATIC_PEERS` (that only reaches the first 4 DDS participants on the other side).
 
 ## What the branch holds
 
@@ -88,14 +90,21 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
 - **px4_offboard_tests**: hover_test, hover_and_move, teleop, twist_keys, rate_supervisor/control/hover_test/teleop/
   manual/keys, vel_to_rates (from `~/px4_ros_uxrce_dds_ws`, flown there in SITL), X650 configs with v1.17 topics and
   open-field heights; `hover_thrust: SET-ME` in the rate configs makes the rate tools refuse until the X650's is
-  measured (README "Hover thrust"). Its long design notes stay in the source package's CLAUDE.md. Needs
-  `ROS_DOMAIN_ID=10` in the shell. hover_and_move's `--config` is a path (cwd), not looked up in the package.
+  measured (README "Hover thrust"). rate_keys' height hold (`keys.height_hold`, the user 2026-12-15, on in both
+  configs; this branch only, the source package's rate_keys stays fully manual): while vehicle_control_mode is
+  rates-only it sets T = hover_thrust x (1 + a / g) / cos(tilt), a = PX4's z loop (MPC_Z_P, MPC_Z_VEL_P/I_ACC
+  defaults) on PX4's local position; `i`/`k` climb rate, `h` hold here; held height captured at the hand-over;
+  sends nothing on attitude / local position older than `telemetry_max_age_s` or before a control mode came (so
+  rate_manual doesn't hand over, or hands back). On the X650: rate_keys on the Jetson over ssh, not the laptop.
+  Its long design notes stay in the source package's CLAUDE.md. Needs `ROS_DOMAIN_ID=10` in the shell.
+  hover_and_move's `--config` is a path (cwd), not looked up in the package.
 - **SITL** (the user, 2026-12-14; README "Offboard tests in SITL"): PX4 v1.17.0 `gz_x500` native on the x86 host
   (`ROS_DOMAIN_ID=10 make px4_sitl gz_x500`: v1.17's SITL rcS sets `UXRCE_DDS_DOM_ID` from it; it sends to
   127.0.0.1:8888); the agent and the tests in the Docker image started with `-p 127.0.0.1:8888:8888/udp`, so DDS
   stays in Docker's network (fallback: `docker run --network host` with another domain on both sides).
   `config/*_sitl.yaml`: `agent_sitl.yaml` (`jetson_address` 127.0.0.1) and the four rate tools' copies with
-  gz_x500's own `hover_thrust: SET-ME`; otherwise identical to the X650 files: a change to one goes into both.
+  gz_x500's own `hover_thrust` 0.72878 (measured 2026-12-15; rate_hover_test's hover mean 0.728); otherwise
+  identical to the X650 files: a change to one goes into both.
   hover_test, hover_and_move, teleop fly their X650 configs in SITL.
 - **Mocap** (replays only, `ground_truth:=mocap`; live runs just record `ground_truth.mocap_topic` when it comes):
   rigid body `holybro_x650` (to be created in Motive with `camera_link`'s axes;

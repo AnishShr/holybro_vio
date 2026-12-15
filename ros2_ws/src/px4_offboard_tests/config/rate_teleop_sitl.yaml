@@ -2,7 +2,7 @@
 # in SITL: PX4 v1.17.0's simulator (make px4_sitl gz_x500) on an x86 computer, this node and the agent
 # (agent_sitl.yaml) in the Docker image (README "Offboard tests in SITL"). A copy of rate_teleop.yaml, the X650's,
 # with gz_x500's own hover_thrust: change anything else in both. Every key is required.
-# jetson_x650, new: not flown in SITL yet.
+# Flown in SITL 2026-12-15 (the user's x86 computer).
 #
 # Heights for an open field (no obstacles above 0.5 m within the fence): the drone takes off to 1.5 m, the
 # abort band is 0.5-3.0 m above the take-off point, the fence 4 m around it.
@@ -126,7 +126,7 @@ keyboard:
 controller:
   type: px4_cascade
   params:
-    hover_thrust: SET-ME    # gz_x500's normalized hover thrust (not the X650's), as in rate_hover_test_sitl.yaml
+    hover_thrust: 0.72878   # gz_x500's normalized hover thrust (not the X650's), as in rate_hover_test_sitl.yaml
                             # (README "Offboard tests in SITL"). Not a number = the tool refuses to start
     tilt_max_deg: 20.0
     position_p: {xy: 0.95, z: 1.0}          # MPC_XY_P, MPC_Z_P
