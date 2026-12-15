@@ -23,7 +23,8 @@ set; the session ended at the 4 m fence from horizontal drift + arrow taps, hand
 again (the user, no log). Then rate_manual_continuous_sitl.yaml (hold_last, sticky rates): raw p, q, r, T not
 flyable from the keyboard (the user); then damped rates (keys.damping), held rate keys (keys.rates held) and a
 roll / pitch limit (damping.tilt_max_deg 10 -> 5 -> 2, the user; brake_tilt_max_deg 5): works fine in SITL
-(the user, 2026-12-15, at dd52854; no log). Not on the X650 (damping is off in its configs).
+(the user, 2026-12-15, at dd52854; no log). Then the X650's configs got damping (the user): level + brake with
+the height hold, angle mode off, pulse keys; checked offline only, not flown in SITL (rate_manual_sitl.yaml).
 
 ## SITL validation (given to the user 2026-12-14; 2026-12-15: stages 0-3 pass, 4: only the fence abort seen)
 
@@ -45,8 +46,8 @@ In order, each stage only after the one before passes; each separates one link o
    steps, no abort, hands back, lands; hover segment's mean thrust ≈ `hover_thrust`, else use the printed one and
    rerun); rate_teleop + twist_keys (numpad flies, letting go holds); vel_to_rates + twist_keys (active only in
    Offboard, `x` → Hold); rate_manual + rate_keys with the height hold (holds the hand-over height with no
-   key, `i`/`k` climb/sink, `h` holds, `x` lands) and angle mode (level with no key, an arrow tap = 1° kept, `c`
-   levels, `j`/`l` yaw).
+   key, `i`/`k` climb/sink, `h` holds, `x` lands) and damped rates (level with no key, an arrow tap ~0.5° then
+   level and stopped, a held arrow settles at 2° and brakes 0.6 s after release, `j`/`l` yaw).
 4. **Failures** (README "Worth trying here first"): keyboard stopped, agent stopped, rate_teleop / rate_manual past
    the 4 m fence and out of the 0.5-3.0 m band → the tool's own brake-and-hold or abort-and-hand-back, the drone
    held or landed.
@@ -101,18 +102,20 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
   configs; this branch only, the source package's rate_keys stays fully manual): while vehicle_control_mode is
   rates-only it sets T = hover_thrust x (1 + a / g) / cos(tilt), a = PX4's z loop (MPC_Z_P, MPC_Z_VEL_P/I_ACC
   defaults) on PX4's local position; `i`/`k` climb rate, `h` hold here; held height captured at the hand-over.
-  Angle mode (`keys.angle_mode`, the user 2026-12-15 after the hold's flight drifted into the fence): arrows set a
-  sticky roll / pitch target (1°/tap, max 5°), `c` levels; p, q = 2 x attitude_p (MC_ROLL_P/MC_PITCH_P 4.0) x
-  vec(q^-1 q_sp), q_sp = (targets, current heading); r stays the yaw keys' pulses; targets 0 until the hand-over.
+  Angle mode (`keys.angle_mode`, off in all configs since damping, the user 2026-12-15 after the hold's flight
+  drifted into the fence): arrows set a sticky roll / pitch target (1°/tap, max 5°), `c` levels; p, q = 2 x
+  attitude_p (MC_ROLL_P/MC_PITCH_P 4.0) x vec(q^-1 q_sp), q_sp = (targets, current heading); r stays the yaw
+  keys' pulses; targets 0 until the hand-over.
   No xy hold on purpose (that is rate_teleop). Damped rates (`keys.damping`, the user 2026-12-15 after raw
   continuous p, q, r, T proved unflyable): T_out = (T - hover up/(g tau)) / cos tilt; free roll / pitch axes
   (held: key up; sticky: 0 steps; pulse: release_s after the last pulse) get level_p on the error to level or,
   with brake, to a lean of -brake_p v (body forward / right, at most brake_tilt_max); busy axes pass your
   rate within +-tilt_max_deg 2 (was 10, 5, the user; clamped to level_p x (limit -+ angle): settles there; the
-  user: roll / pitch overshot vs yaw). Conflicts refused: level/brake + angle_mode, vertical + height_hold,
-  brake without level. All holds: KeyState.command() checks PX4's data (`keys.telemetry_max_age_s`) and
-  vehicle_control_mode first, sends nothing otherwise (so rate_manual doesn't hand over, or hands back). On the
-  X650: rate_keys on the Jetson over ssh, not the laptop.
+  user: roll / pitch overshot vs yaw). X650's configs (the user 2026-12-15): level + brake + height hold, pulse
+  keys (ssh: no X11 key state), tilt_max 2; continuous: vertical instead of the hold, held keys. Conflicts
+  refused: level/brake + angle_mode, vertical + height_hold, brake without level. All holds: KeyState.command()
+  checks PX4's data (`keys.telemetry_max_age_s`) and vehicle_control_mode first, sends nothing otherwise (so
+  rate_manual doesn't hand over, or hands back). On the X650: rate_keys on the Jetson over ssh, not the laptop.
   Its long design notes stay in the source package's CLAUDE.md. Needs `ROS_DOMAIN_ID=10` in the shell.
   hover_and_move's `--config` is a path (cwd), not looked up in the package.
 - **SITL** (the user, 2026-12-14; README "Offboard tests in SITL"): PX4 v1.17.0 `gz_x500` native on the x86 host
@@ -126,9 +129,9 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
   `rate_manual_continuous_sitl.yaml` (the user 2026-12-15: continuous p, q, r, T, the fence rarely reached) =
   rate_manual_sitl.yaml + `rate_input.hold_last` true, `keys.rates` held (rate while the key is down, X11 key state
   via twist_keys.X11Keys; rate_dps 10 / 20; the user: rates 0 unless pressed, thrust kept), `thrust_step` 0.0005,
-  both holds off, `keys.damping` all on, abort tilt 60°,
+  height hold and angle mode off, `keys.damping` all on (vertical too), abort tilt 60°,
   height 0.3-30 m, fence 100 m; a change to rate_manual.yaml goes into it too. The X650 configs keep
-  `hold_last: false` / `rates: pulse` / damping off.
+  `hold_last: false` / `rates: pulse` / the height hold, with damping level + brake only.
   hover_test, hover_and_move, teleop fly their X650 configs in SITL.
 - **Mocap** (replays only, `ground_truth:=mocap`; live runs just record `ground_truth.mocap_topic` when it comes):
   rigid body `holybro_x650` (to be created in Motive with `camera_link`'s axes;

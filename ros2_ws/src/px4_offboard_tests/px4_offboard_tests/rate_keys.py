@@ -8,32 +8,35 @@ focused while flying.
 
 The keys are keys.layout in the config (one key per action: a character, or up / down / left / right / space /
 enter).
-The configs in this package use (angle mode and height hold on; "off": without them):
-    Up / Down       pitch angle: nose down / nose up by keys.angle_mode.angle_step_deg; it stays there
-                    off: a pitch-rate pulse, q -/+ (FRD)
-    Left / Right    roll angle: left side down / right side down by angle_step_deg; it stays there
-                    off: a roll-rate pulse, p -/+
-    j / l           yaw: a yaw-rate pulse, nose left / nose right, r -/+ (with or without angle mode)
+rate_manual.yaml (the X650's) and rate_manual_sitl.yaml use the height hold and damped rates' level + brake
+(the user, 2026-12-15; angle mode off; "off": without them):
+    Up / Down       a pitch-rate pulse, nose down / nose up, q -/+ (FRD); the pitch stays within
+                    keys.damping.tilt_max_deg, and release_s after the last pulse the drone levels and brakes
+                    off: the pulse's tilt stays
+    Left / Right    a roll-rate pulse, left side down / right side down, p -/+; as Up / Down
+    j / l           yaw: a yaw-rate pulse, nose left / nose right, r -/+
     i / k           climb rate up / down by keys.height_hold.climb_step_mps; it stays there
                     off: thrust up / down by keys.thrust_step; it stays there
     h               climb rate 0, hold the height the drone is at now
                     off: thrust back to keys.hover_thrust
-    c               level: roll and pitch angle 0 (and stop a yaw pulse)
-                    off: stop all turning now
+    c               stop all turning now (then the drone levels and brakes)
     x               end the session: PX4 holds the spot, then lands on it (session.land_topic)
     Ctrl-C          quit: the commands stop and rate_manual hands back to PX4 after rate_input.timeout_s
                     (with rate_input.hold_last rate_keys first asks for the landing, as x: rate_manual would
                     otherwise keep flying the last command)
-rate_manual_continuous_sitl.yaml (SITL only) turns both holds off, makes the rate keys held and damps them (below):
-there Up / Down, Left / Right and j / l turn the pitch, roll and yaw rate while held down, i / k step the thrust
-(it stays), and an axis let go levels and brakes.
+With keys.angle_mode on instead of damping.level / brake, the arrows set a roll / pitch angle by angle_step_deg that
+stays, and c levels (below). rate_manual_continuous_sitl.yaml (SITL only) turns the height hold off, damps T instead
+(damping.vertical) and makes the rate keys held (below): there Up / Down, Left / Right and j / l turn the pitch,
+roll and yaw rate while held down, i / k step the thrust (it stays), and an axis let go levels and brakes.
 Arrows instead of W A S D, and no Space: in CARLA-Air those keys wake its own drone controller when its window has
 focus, and P there toggles its physics.
 
 A rate key is a pulse: keys.rate_dps for keys.pulse_s, so a tap turns the drone by rate x pulse (4.5 deg of yaw with
 45 deg/s and 0.1 s). Holding a key repeats it once the keyboard's auto-repeat starts (after about 0.5 s). Between
 pulses the rate is 0: the drone stops turning. Without angle mode the arrows are such pulses too (3 deg of tilt with
-30 deg/s), and the drone keeps its tilt between them: tap the opposite key as often to level it again.
+30 deg/s). Without damping.level the drone keeps its tilt between them: tap the opposite key as often to level it
+again. With it (the X650's configs) the tilt stays within tilt_max_deg (a tap ~0.5 deg at 2 deg, a held key settles
+at the limit) and the drone levels and brakes release_s after the last pulse.
 
 keys.rates: held (the user, 2026-12-15; rate_manual_continuous_sitl.yaml): a rate key turns keys.rate_dps while it
 is held down and 0 once let go, as twist_keys' release x11: the X11 key state (XQueryKeymap, DISPLAY), so not over
@@ -59,7 +62,7 @@ keyboard). p, q, r and T stay yours; while PX4 flies rates only rate_keys adds d
     brake      (with level) the free axes lean against the horizontal speed instead of level: brake_p (m/s^2)/(m/s),
                at most brake_tilt_max_deg, so a released drone stops. No position hold: it stops where it is
 Let go of everything (c, h) and the drone levels, stops and stays near its height. Not with angle mode (level /
-brake) or the height hold (vertical).
+brake) or the height hold (vertical): the X650's configs use level + brake with the height hold.
 
 Rate_keys sends p, q, r and T only, whatever is on: PX4 gets body rates and thrust from it. The holds are loops
 rate_keys closes itself on PX4's attitude and local position, while PX4 flies rates only (vehicle_control_mode:
@@ -88,7 +91,7 @@ It holds the tilt you set, not the position: speed the drone has stays until you
 
 The status line (keys.status_hz) shows what is being sent and, from PX4, what the drone does. Display only: it
 doesn't change the commands.
-    T 0.7283 p+0.0 q+0.0 r+0.0 | hold 1.50 m | level | roll -0.2 pitch +0.1 | h 1.49 up -0.01 xy 0.06
+    T 0.7283 p+0.0 q+0.0 r+0.0 | hold 1.50 m | damped: levels+brakes | roll -0.2 pitch +0.1 | h 1.49 up -0.01 xy 0.06
     T thrust, p q r deg/s (what is sent) | the height hold: "hold <m>" the held height, "climb <m/s>" your climb
     rate | angle mode: "level" or the target "roll <deg> pitch <deg>" | damping: "damped: levels+brakes" (or "your
     p, pitch levels+brakes": which axes are yours), "T yours <T>" your thrust before the damping | ("holds wait": PX4
@@ -310,7 +313,8 @@ class KeyState:
             height = f'{k["thrust_up"]}/{k["thrust_down"]} climb rate up/down  {k["hover_thrust"]} hold the height here'
         else:
             height = f'{k["thrust_up"]}/{k["thrust_down"]} thrust up/down  {k["hover_thrust"]} hover thrust'
-        holds = [name for name, on in (('height hold', self.hold.enabled), ('angle mode', self.angle.enabled)) if on]
+        holds = [name for name, on in (('height hold', self.hold.enabled), ('angle mode', self.angle.enabled),
+                                       ('damping', self.damp.enabled)) if on]
         status = 'T, p q r deg/s | ' + ''.join(f'{name} | ' for name in holds)
         yaw = 'yaw rate while held' if self.held_keys else 'yaw rate' if self.sticky else 'yaw'
         return (f'rate_keys: {tilt}  {k["yaw_left"]}/{k["yaw_right"]} {yaw}\n'
@@ -746,6 +750,10 @@ def main() -> int:
         print(f'  Sticky rates: one press = {math.degrees(keys.step_rp):g} deg/s of roll / pitch rate, '
               f'{math.degrees(keys.step_yaw):g} deg/s of yaw rate; it stays on (the drone keeps turning) until you '
               f'step it back or press {keys.key_of["stop_turning"]}.')
+    elif keys.damp.level:
+        print(f'  One tap = {math.degrees(keys.rate_rp):g} deg/s roll / pitch for {keys.pulse_s:g} s, the tilt kept '
+              f'within +-{math.degrees(keys.damp.tilt_max):g} deg (a held key settles there), {yaw_tap} yaw; '
+              f'{keys.damp.release_s:g} s after the last pulse the drone levels.')
     else:
         print(f'  One tap = {math.degrees(keys.rate_rp * keys.pulse_s):.1f} deg roll / pitch, {yaw_tap} yaw; '
               f'nothing levels the drone.')

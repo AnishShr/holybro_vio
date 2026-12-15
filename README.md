@@ -473,7 +473,7 @@ tests). Fly each one in SITL first ("Offboard tests in SITL").
 | 4 | `rate_hover_test` | take-off by PX4, then body rates + thrust from this package's controller: hover and steps, hand back, land | `rate_hover_test.launch.py` | |
 | 5 | `rate_teleop` | the same take-off, then cmd_vel through the rate controller | `rate_teleop.launch.py` | `twist_keys --config rate_teleop.yaml` or `teleop_twist_keyboard` |
 | 6 | `vel_to_rates` | cmd_vel → rates + thrust only while PX4 is in Offboard (RC takes off, switches, lands) | `vel_to_rates.launch.py` | `twist_keys --config vel_to_rates.yaml` |
-| 7 | `rate_manual` | p, q, r, T from rate_keys: you set roll / pitch angles and a climb rate (its angle mode and height hold) or the rates and T; no controller | `rate_manual.launch.py` | `rate_keys` |
+| 7 | `rate_manual` | p, q, r, T from rate_keys: rate pulses and a climb rate (its height hold), released roll / pitch level and brake (its damped rates), or the rates and T; no controller | `rate_manual.launch.py` | `rate_keys` |
 
 - Rates 4-7 need the hover thrust ("Hover thrust").
 - The X650 configs: PX4 v1.17 topic names (`_v1`), take-off 1 m (hover) or 1.5 m (teleop, manual), abort band
@@ -481,8 +481,9 @@ tests). Fly each one in SITL first ("Offboard tests in SITL").
 - The keyboards (`twist_keys` reads the X11 key state) run on the laptop: only cmd_vel crosses the Wi-Fi, and a lost
   stream brakes and holds (`cmd_vel.timeout_s`), or aborts for rate_manual (0.3 s). Over ssh on the Jetson use
   `release: timing`. The laptop must see the Jetson's topics ("DDS").
-- rate_keys' holds, on in both configs. PX4 still gets only body rates and thrust from rate_keys; the holds are
-  loops rate_keys closes itself on PX4's data while PX4 flies rates only:
+- rate_keys' holds. PX4 still gets only body rates and thrust from rate_keys; the holds are loops rate_keys closes
+  itself on PX4's data while PX4 flies rates only. The X650's configs (`rate_manual.yaml`, `rate_manual_sitl.yaml`;
+  the user, 2026-12-15): the height hold and damped rates' level + brake; angle mode off (it can't run with them):
   - Height hold (`keys.height_hold`): no fixed T holds a height for long (0.001 off leaves the 0.5-3.0 m band in
     12-15 s), so rate_keys sets T from PX4's height and vertical speed (PX4's altitude control); `i`/`k` set a
     climb rate, `h` holds the height it is at. `enabled: false`: T is yours again (`thrust_step`).
@@ -490,9 +491,14 @@ tests). Fly each one in SITL first ("Offboard tests in SITL").
     instead the arrows set a roll / pitch angle that stays (1° per tap, at most 5°), `c` levels, and rate_keys
     turns the angle error into p, q from PX4's attitude (PX4's attitude control, as in Stabilized). `j`/`l` stay
     yaw-rate pulses. It holds the tilt, not the position: speed the drone has stays until you lean against it.
-    `enabled: false`: the arrows are rate pulses again.
-  - Damped rates (`keys.damping`), off in the X650's configs: p, q, r, T stay yours, with damping on the vertical
-    speed and leveling / braking of axes you leave free ("Offboard tests in SITL", 7b).
+    Off in the X650's configs (one flight in SITL, to the fence); `enabled: true` needs `damping.level` and
+    `brake` off.
+  - Damped rates (`keys.damping`): p, q, r, T stay yours, with leveling and braking of axes you leave free and
+    damping on the vertical speed ("Offboard tests in SITL", 7b). The X650's configs use `level` and `brake`
+    (the height hold keeps the height, so `vertical` is off): the arrows are rate pulses (30°/s for 0.1 s), the
+    tilt stays within ±2° (`tilt_max_deg`; a tap gives ~0.5°, a held key settles at 2°), and 0.6 s after the last
+    pulse (`release_s`) the drone levels and leans up to 5° against its speed until it stops. A 3 s hold covers
+    about 3 m before it stops (the fence is 4 m). Pulses, not held keys: over ssh there is no X11 key state.
   - They close their loops where rate_keys runs: on the X650 start it on the Jetson over ssh (it reads the ssh
     terminal's keys), not on the laptop over the Wi-Fi. With PX4's data older than `keys.telemetry_max_age_s`
     it sends nothing, and rate_manual hands back.
@@ -1259,8 +1265,10 @@ Every shell in the container: `source ros2_ws/install/setup.bash`.
 - rate_hover_test's mean thrust per segment against `hover_thrust`.
 - rate_manual with the height hold: it holds the hand-over height with no key pressed, `i`/`k` climb and sink at
   `climb_step_mps` per press, `h` stops and holds; with `enabled: false` it leaves the band within ~15 s.
-- rate_manual with angle mode: it stays level with no key pressed; an arrow tap tilts it 1° and it stays there;
-  lean against the drift to stop it, `c` levels. It still drifts with the speed it has: the fence stays the limit.
+- rate_manual with damped rates (the X650's setup, `rate_manual_sitl.yaml`): it stays level with no key pressed;
+  an arrow tap tilts it ~0.5° and it levels and stops again; a held arrow settles at 2°, and 0.6 s after it is
+  let go the drone brakes to a stop; `c` stops the turning at once. Hold an arrow no longer than ~3 s: the fence
+  is 4 m.
 
 **Continuous body rates and thrust (7b; the user, 2026-12-15).** `rate_manual_continuous_sitl.yaml` is
 `rate_manual_sitl.yaml` with:
@@ -1270,7 +1278,7 @@ Every shell in the container: `source ros2_ws/install/setup.bash`.
   roll / pitch, 20°/s yaw: `keys.rate_dps`), 0 once let go. It reads the X11 key state, as `twist_keys`, so
   rate_keys needs the host's screen (`$DISPLAY`), not ssh. Thrust is the exception: `i`/`k` step T by 0.0005 and
   it stays, `h` sets the hover thrust. (`sticky` instead: a rate key steps that rate and it stays on until `c`.)
-- Both holds off. Damped rates on instead (`keys.damping`, below).
+- The height hold off: `keys.damping.vertical` on instead (below). Level and brake as in the X650's configs.
 - Wide abort limits that a test rarely reaches: tilt 60°, height 0.3-30 m, fence 100 m.
 
 Without damping it couldn't be flown from the keyboard (the user, 2026-12-15): nothing pulls the drone back, so
@@ -1484,12 +1492,15 @@ on x86-64; the Jetson is aarch64 (ARM), and its own parts are untested ("Not tes
 - Feeding the VIO to PX4 (`/fmu/in/vehicle_visual_odometry`): not needed while PX4 flies on its GPS; only for
   flights without GPS (indoors).
 - rate_keys' height hold: flown in SITL only (2026-12-15), not on the X650: wind, the GPS height's noise and
-  rate_keys over ssh on the Jetson are untried. Its angle mode (2026-12-15): checked offline (signs, any heading,
-  limits, stale data, hand-over on a simulated rigid body); its one SITL flight ended at the 4 m fence again (the
-  user; no log yet, so whether the drift or the keys took it there is open).
-- Damped rates on the X650 (`keys.damping` is off in its configs): flown only in SITL with
-  `rate_manual_continuous_sitl.yaml` (2026-12-15, works fine, the user). Checked offline as well, on a simulated
-  rigid body (a 0.0008 hover error gives a steady 0.011 m/s; a drone let go at 0.67 m/s stops in 6 s at ≤ 5°; a
-  held key settles at `tilt_max_deg` without overshoot; any heading; pulse mode's `release_s`; the config
-  conflicts refused). Sticky and pulse rate keys with damping have not flown.
+  rate_keys over ssh on the Jetson are untried. Its angle mode (2026-12-15, now off in the X650's configs):
+  checked offline (signs, any heading, limits, stale data, hand-over on a simulated rigid body); its one SITL
+  flight ended at the 4 m fence again (the user; no log yet, so whether the drift or the keys took it there is
+  open).
+- Damped rates: flown only in SITL with `rate_manual_continuous_sitl.yaml` (2026-12-15, works fine, the user).
+  The X650's setup (height hold + level + brake, pulse keys; `rate_manual_sitl.yaml` in SITL, 2026-12-15) is
+  checked offline only, on a simulated rigid body with the hover thrust 0.002 off: the hand-over height held
+  with no key, an arrow tap 0.65° then level and stopped (0.13 m moved), a 3 s hold (the keyboard's auto-repeat)
+  settles at 2.00° without overshoot, height unchanged, and stops 3.1 s after release, 3 m from where the key went
+  down; `i` +0.10 m/s, `h` holds; `c` stops. Not flown in SITL, not on the X650. Sticky keys with damping have not
+  flown either.
 - Loop closure.

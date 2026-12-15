@@ -1,5 +1,6 @@
 # Settings for rate_manual (and its keyboard rate_keys: PX4 gets p, q, r and T from it, and no controller runs in
-# rate_manual. With rate_keys' angle mode and height hold you set roll / pitch angles and a climb rate instead)
+# rate_manual. With rate_keys' height hold and damped rates you set a climb rate, and a roll / pitch let go levels
+# and brakes)
 # on the Holybro X650 (Pixhawk 6X on the Pixhawk Jetson Baseboard, PX4 v1.17.0) from its Jetson Orin Nano
 # (ROS 2 Humble, px4_msgs release/1.17: this repository's submodule; the uXRCE-DDS agent: agent.launch.py).
 # Every key is required. jetson_x650, new: not flown on the X650 yet. PX4 setup (parameters, COM_OF_LOSS_T,
@@ -81,13 +82,16 @@ keys:
   status_hz: 10             # status line refresh: what is sent, and attitude / height / speed from PX4 (display only)
   rate_dps: {roll_pitch: 30.0, yaw: 45.0}   # a pulse's rate, or (held) the rate while a key is held (roll_pitch:
                                             # angle mode off)
-  pulse_s: 0.1              # one press = this long at that rate: 3 deg roll / pitch, 4.5 deg yaw per tap
+  pulse_s: 0.1              # one press = this long at that rate: 3 deg roll / pitch, 4.5 deg yaw per tap (with
+                            # damping.level roll / pitch within tilt_max_deg: a tap ~0.5 deg, a held key settles
+                            # at the limit; levels release_s after its last pulse)
   rates: pulse             # pulse: a rate key turns rate_dps for pulse_s, then 0. sticky: it steps that rate by
                             # rate_step_dps and the rate stays on until c. held: rate_dps while the key is held
                             # down, 0 when let go (X11 key state, as twist_keys' release x11: not over ssh)
   tap_s: 0.15               # (rates: held) a quick tap turns at least this long
   rate_step_dps: {roll_pitch: 0.5, yaw: 2.0}    # (rates: sticky) one press; a held key repeats
-  telemetry_max_age_s: 0.2  # height hold / angle mode: PX4's attitude (and local position, for the height hold)
+  telemetry_max_age_s: 0.2  # height hold / angle mode / damping: PX4's attitude (and local position, for the
+                            # height hold, vertical and brake)
                             # older than this = rate_keys sends nothing, so rate_manual hands back after
                             # rate_input.timeout_s. On the X650 run rate_keys on the Jetson (ssh): the loops
                             # then don't wait on the Wi-Fi
@@ -112,26 +116,28 @@ keys:
   # only). j / l stay yaw-rate pulses. It holds the tilt you set, not the position: speed the drone has stays
   # until you lean against it. false: the arrows are rate pulses (rate_dps, pulse_s) and nothing levels it
   angle_mode:
-    enabled: true
+    enabled: false            # off: damping.level / brake level and stop the drone instead (the user, 2026-12-15)
     angle_step_deg: 1.0     # one arrow tap: roll / pitch angle by this; it stays (g tan 1 deg = 0.17 m/s^2)
     angle_max_deg: 5.0      # roll / pitch angle limit (0.86 m/s^2 sideways); both at it stay below abort.tilt_deg
     attitude_p: 4.0         # (rad/s)/rad: MC_ROLL_P / MC_PITCH_P (PX4 v1.17's defaults, as rate_hover_test's)
     rate_max_dps: 60.0      # |p|, |q| the angle loop may ask for (within output_limits.rate_max_dps)
   # Damped rates (rate_keys.py docstring; the user, 2026-12-15): p, q, r and T stay yours, and while PX4 flies
   # rates only rate_keys adds damping on what they leave drifting. level / brake not with angle_mode, vertical not
-  # with height_hold. Off in the X650's configs; on in rate_manual_continuous_sitl.yaml
+  # with height_hold. The X650's configs (the user, 2026-12-15): level + brake, the height hold instead of
+  # vertical, angle mode off. rate_manual_continuous_sitl.yaml: all on, no height hold
   damping:
     vertical: false         # T_out = (T - hover_thrust x up speed / (g x vertical_time_constant_s)) / cos(tilt):
                             # T above hover gives a steady climb, not a growing one; a tilt doesn't cost height
     vertical_time_constant_s: 1.0   # a vertical speed decays with this. Steady climb = (T - hover) g this / hover
-    level: false            # roll / pitch back to level where no rate of yours is on (held: its key up; sticky:
+    level: true             # roll / pitch back to level where no rate of yours is on (held: its key up; sticky:
                             # that axis at 0; pulse: release_s after its last pulse)
     level_p: 3.0            # (rad/s)/rad: the levelling loop (time constant 0.33 s; PX4's MC_ROLL_P is 4.0)
     level_rate_max_dps: 30.0  # within output_limits.rate_max_dps.roll_pitch
-    tilt_max_deg: 10.0      # (level) an axis with your rate on stays within +-this: the rate fades near it, so a
-                            # held key settles there (g tan 10 deg = 1.7 m/s^2); roll and pitch both at it stay
-                            # below abort.tilt_deg
-    brake: false            # (needs level) lean against the horizontal speed on the free axes: a released drone stops
+    tilt_max_deg: 2.0       # (level) an axis with your rate on stays within +-this: the rate fades near it, so a
+                            # held key settles there (g tan 2 deg = 0.34 m/s^2; flown fine in SITL with
+                            # rate_manual_continuous_sitl.yaml, the user 2026-12-15); roll and pitch both at it
+                            # stay below abort.tilt_deg. Below level_p x tilt_max (6 deg/s) it caps rate_dps
+    brake: true             # (needs level) lean against the horizontal speed on the free axes: a released drone stops
     brake_p: 1.0            # (m/s^2)/(m/s): braking per m/s of speed (the speed decays with about 1 s)
     brake_tilt_max_deg: 5.0   # lean limit while braking (g tan 5 deg = 0.86 m/s^2); below abort.tilt_deg
     release_s: 0.6          # (rates: pulse) levelling waits this long after an axis's last pulse: longer than the
