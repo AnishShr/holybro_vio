@@ -137,9 +137,10 @@ keys:
                             # that axis at 0; pulse: release_s after its last pulse)
     level_p: 3.0            # (rad/s)/rad: the levelling loop (time constant 0.33 s; PX4's MC_ROLL_P is 4.0)
     level_rate_max_dps: 30.0  # within output_limits.rate_max_dps.roll_pitch
-    tilt_max_deg: 5.0       # (level) an axis with your rate on stays within +-this: the rate fades near it, so a
-                            # held key settles there (g tan 5 deg = 0.86 m/s^2; the user 2026-12-15, was 10; the
-                            # X650's configs: 10, unused there); roll and pitch both at it stay below abort.tilt_deg
+    tilt_max_deg: 2.0       # (level) an axis with your rate on stays within +-this: the rate fades near it, so a
+                            # held key settles there (g tan 2 deg = 0.34 m/s^2; the user 2026-12-15, was 10, then 5;
+                            # the X650's configs: 10, unused there); roll and pitch both at it stay below
+                            # abort.tilt_deg. Below level_p x tilt_max (6 deg/s) it caps rate_dps from the start
     brake: true             # (needs level) lean against the horizontal speed on the free axes: a released drone stops
     brake_p: 1.0            # (m/s^2)/(m/s): braking per m/s of speed (the speed decays with about 1 s)
     brake_tilt_max_deg: 5.0   # lean limit while braking (g tan 5 deg = 0.86 m/s^2); below abort.tilt_deg
