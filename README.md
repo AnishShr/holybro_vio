@@ -250,8 +250,11 @@ starts the home over.
    - **`onnxruntime`** (once, hours, ~10 GB in `~/onnxruntime_src`) builds ONNX Runtime v1.29.1 with its CUDA and
      TensorRT providers for the Orin's GPU (sm_87) into `~/onnxruntime`, against JetPack's CUDA 13.2, cuDNN 9.20 and
      TensorRT 11.4 as mounted in the container, with the image's CMake (`/opt/cmake`: ONNX Runtime needs 3.28 or newer,
-     Ubuntu 22.04's is 3.22), without ROS's environment. It first checks every header and library it needs. There is
-     no published C++ build of it for the Jetson; versions before 1.24.4 don't build with CUDA 13.
+     Ubuntu 22.04's is 3.22), without ROS's environment. It first checks every header and library it needs, and
+     applies this repository's patch to the checkout (`onnxruntime.patches`): ONNX Runtime's workaround for a CUDA
+     header that GCC rejects (`cub/device/device_transform.cuh`: "global qualification of class name is invalid") is
+     on for CUDA 13.3 only, and 13.2 needs it too. There is no published C++ build of it for the Jetson; versions
+     before 1.24.4 don't build with CUDA 13.
    - **`agent`** (once, ~30 min) builds PX4's uXRCE-DDS agent with its own Fast-DDS into `~/microxrcedds_agent`. It
      isn't built in the colcon workspace, so it brings the Fast-DDS and Fast-CDR v2.4.3 was released with (Humble's
      Fast-CDR is 1.0, too old for it).

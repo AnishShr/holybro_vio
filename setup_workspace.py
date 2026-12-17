@@ -15,8 +15,8 @@ sources are prepared on the laptop and copied over, or on the Jetson itself:
                needs, and whether Ceres, ONNX Runtime and the agent are installed
   ceres        (Jetson, once) builds Ceres Solver 2.1 from source into ceres.root (Ubuntu 24.04's 2.2 lacks what
                OpenVINS and VINS-Fusion use); skipped when it is there already
-  onnxruntime  (Jetson, once, hours) builds ONNX Runtime with CUDA and TensorRT from source into onnxruntime.root;
-               skipped when it is there already
+  onnxruntime  (Jetson, once, hours) builds ONNX Runtime with CUDA and TensorRT from source into onnxruntime.root,
+               with onnxruntime.patches applied to its checkout; skipped when it is there already
   agent        (Jetson, once) builds PX4's uXRCE-DDS agent (third_party/Micro-XRCE-DDS-Agent, with its own Fast-DDS)
                into agent.root, outside the workspace; skipped when it is there already
   build        (Jetson) colcon build of holybro_vio, let_vins, px4_offboard_tests and what they need, a few compile
@@ -407,6 +407,23 @@ class Setup(object):
         else:
             log("%s exists: building it as it is (delete it for a fresh clone of %s)" % (src,
                                                                                        self.need("onnxruntime.tag")))
+        # This repository's changes to ONNX Runtime (onnxruntime.patches), each once: one that is in already is left
+        for patch in self.need("onnxruntime.patches"):
+            patch = self.path(patch)
+            if not os.path.isfile(patch):
+                fail("onnxruntime.patches: no %s" % patch)
+            if self.dry and not os.path.isdir(os.path.join(src, ".git")):
+                self.run(["git", "-C", src, "apply", "--whitespace=nowarn", patch])
+                continue
+            check = lambda *flags: subprocess.run(["git", "-C", src, "apply", "--check"] + list(flags) + [patch],
+                                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+            if check("--reverse"):
+                log("%s: in %s already" % (os.path.basename(patch), src))
+            elif check():
+                self.run(["git", "-C", src, "apply", "--whitespace=nowarn", patch])
+            else:
+                fail("%s doesn't apply to %s (another tag than %s, or changed there): delete %s for a fresh clone"
+                     % (os.path.basename(patch), src, self.need("onnxruntime.tag"), src))
         args = [str(a) for a in self.need("onnxruntime.build_args")]
         build_dir = os.path.join(src, "build", "Linux", "Release")
         # Without ROS's environment: ONNX Runtime's dependencies are its own (the container's shells have ROS sourced)

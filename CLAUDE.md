@@ -120,7 +120,12 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
   vio_humble + host CUDA 13.2 + NVIDIA's ubuntu2204 x86 debs of TensorRT 11.4.0 / cuDNN 9.20 unpacked in the
   scratchpad): the TensorRT EP includes NvInferPlugin.h (libnvinfer-headers-plugin-dev; the step now checks every header
   and library first, `ORT_PREREQ_*`), and 1.29.1 doesn't compile with onnxruntime_USE_MEMORY_EFFICIENT_ATTENTION=OFF
-  (llm/attention.cc, also on main), so it is ON; flash-attention sources compile whatever its option says.
+  (llm/attention.cc, also on main), so it is ON; flash-attention sources compile whatever its option says; with
+  CUDA 13.2 the host compile of contrib_ops/cuda/math/bias_softmax_impl.cu fails on CCCL's
+  cub/device/device_transform.cuh (`struct ::cuda::proclaims_copyable_arguments<...> :`, "global qualification of
+  class name is invalid"; 111 other files with that header compile), and ORT's own fix (patched header copies in
+  build/.../cccl_cuda13_fix) is gated to 13.3 <= CUDA < 13.4: `patches/onnxruntime_cuda132_cccl.patch` widens it to
+  13.2, applied by the onnxruntime step (`onnxruntime.patches`; a patch in already is skipped).
 - **TensorRT** (`letvins.let_device: tensorrt`, `let_trt_fp16`, `let_trt_cache`; `letvins_jetson_jazzy.patch`):
   ORT's TensorRT EP (V2 options: fp16, engine + timing cache in let_trt_cache) with the CUDA EP behind it; the engine
   is built at the warm-up. TensorRT 11 (the Jetson's): ORT ignores trt_fp16_enable with a warning (strongly typed

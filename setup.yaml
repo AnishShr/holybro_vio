@@ -125,6 +125,11 @@ onnxruntime:
   tag: v1.29.1                       # CUDA 13 (JetPack 7.2's) needs 1.24.4 or newer (1.22 doesn't build against
                                      # it); TensorRT 11 (JetPack 7.2.2's) needs code 1.29 has
   cmake: /opt/cmake/bin/cmake        # >= 3.28: the jetson_humble image's (Ubuntu 22.04's is 3.22)
+  # applied to the checkout before the build (paths relative to this file; one in already is left). The CCCL patch:
+  # with CUDA 13.2 the host compile of contrib_ops/cuda/math/bias_softmax_impl.cu fails on a header of CUDA's own
+  # (cub/device/device_transform.cuh: "global qualification of class name is invalid"); ONNX Runtime has a workaround
+  # for that (corrected copies of the header) but enables it for CUDA 13.3 only: the patch enables it from 13.2
+  patches: [ros2_ws/src/holybro_vio/patches/onnxruntime_cuda132_cccl.patch]
   # JetPack 7.2's CUDA in /usr/local/cuda, cuDNN and TensorRT in the system folders (aarch64-linux-gnu), mounted into
   # the container at the same paths (headers in /usr/include/aarch64-linux-gnu: TensorRT's provider also needs
   # NvInferPlugin.h, libnvinfer-headers-plugin-dev; the step checks all of them first). Orin's GPU only (sm_87); no unit
