@@ -80,7 +80,10 @@ letvins:
                            # image size builds TensorRT's engine, minutes) | cpu. cuda until tensorrt is checked
                            # against it on a recorded run (README "TensorRT")
   let_threads: 0           # ONNX Runtime's CPU threads (let_device cpu); 0: its default
-  let_trt_fp16: true       # let_device tensorrt: TensorRT may run layers in FP16 (faster; LET-NET2's map is 8 bit)
+  let_trt_fp16: false      # let_device tensorrt: TensorRT may run layers in FP16. false: JetPack 7.2.2's TensorRT 11
+                           # builds networks in the model's own precision only, and ONNX Runtime ignores this (with a
+                           # warning): LET-NET2's model is FP32, so FP16 would need an FP16 model. true only with
+                           # TensorRT 10 (README "TensorRT")
   let_trt_cache: ~/.cache/holybro_vio/tensorrt  # let_device tensorrt: TensorRT's engine and timing caches, kept
                            # across runs (an engine is for one TensorRT version and GPU: delete the folder after a
                            # JetPack update)

@@ -1,7 +1,11 @@
 # CLAUDE.md
 
-Branch `jetson_jazzy` of holybro_vio (from `jetson_x650` at 1cefeeb, 2026-12-17: the user's Jetson is an Orin NX on
-JetPack 7.2.2, no reflash, so ROS 2 Jazzy natively, no container): VIO and PX4 offboard tests on board the **Holybro
+Branch `jetson_humble` of holybro_vio (from `jetson_jazzy` at ddcf912, 2026-12-17; jetson_jazzy came from
+`jetson_x650` at 1cefeeb). The user's Jetson is an Orin NX on JetPack 7.2.2 (Ubuntu 24.04, no reflash); the user chose
+ROS 2 Humble in a container there (`~/jetson_humble_docker`, not in this repository: image `jetson_humble`, JetPack's
+CUDA/cuDNN/TensorRT bind-mounted at their paths; the folder is the container's home, so ~ there =
+~/jetson_humble_docker on the Jetson and the repo is ~/holybro_vio inside). Priority (the user, 2026-12-17): the Orin NX;
+the Orin Nano (JetPack 6) later, expected to need minor changes only. VIO and PX4 offboard tests on board the **Holybro
 X650 with the Pixhawk Jetson Baseboard** (Pixhawk 6X + Jetson Orin NX, joined by the baseboard's Ethernet switch) and
 a front RealSense D435i.
 The Jetson runs the camera driver, the VIO (OpenVINS on the CPU or LET-VINS with LET-NET2 on the GPU, `vio:=`), the
@@ -10,14 +14,17 @@ recorded only), a bag of the poses and the GTs' sources (of the input too with `
 and the offboard tests. `replay.launch.py` runs either estimator again on a recorded run, with the GT from the bag
 (PX4's or the mocap's, any topic of that type). User docs: `README.md` (the only one). The user (2026-12-10, for
 jetson_x650): the branch is for the X650 + its Jetson only: no other drone or companion in its files. The same
-sources build on Humble (the x86 Docker image) and Jazzy (the Jetson): keep both working.
+sources build on Humble (the Jetson's container, the x86 Docker image) and Jazzy (native, the laptop): keep both
+working.
 
 ## Status (2026-12-17)
 
-Written; nothing has run on the X650 or on a Jetson. jetson_jazzy (2026-12-17): built and replayed natively on the
+jetson_humble (2026-12-17): the container passes ~/jetson_humble_docker's checks on the Orin NX (GPU, cuDNN,
+TensorRT 11.4.1 trtexec, ROS, D435i infra + IMU via RSUSB librealsense); this repo not built there yet (the user is
+about to, after the push). Nothing has run on the X650. jetson_jazzy (2026-12-17, committed ddcf912 locally): built and replayed natively on the
 laptop's Jazzy (x86-64, Ubuntu 24.04: Ceres 2.1 from the ceres step, ORT 1.29.1's x64 CUDA 13 release, TensorRT 10.16
 + cuDNN from NVIDIA's pip wheels in a scratch venv), OpenVINS and LET-VINS on cpu/cuda/tensorrt FP32/FP16 on
-`hover_1`, and built on Humble in the vio_humble image (README "What has been checked"). Not committed yet. Earlier
+`hover_1`, and built on Humble in the vio_humble image (README "What has been checked"). Earlier
 (jetson_x650): built and replayed in the laptop's vio_humble container (x86-64) with Ceres 2.1 and Ubuntu's 2.0. The
 Jetson is aarch64: the ONNX Runtime build from source (with TensorRT), JetPack 7.2's CUDA/cuDNN/TensorRT paths, arm64
 apt packages and librealsense on arm64 are unchecked. The Docker
@@ -65,11 +72,15 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
 ## Platform
 
 - **Jetson Orin NX** (16 or 8 GB; job counts for 16: README "The Jetson"): JetPack 7.2.2 = L4T r39.2, Ubuntu 24.04
-  arm64, CUDA 13.2 (SBSA-style), cuDNN 9, TensorRT 10.16; ROS 2 Jazzy native, no containers (CUDA 12.x containers fail
-  on JetPack 7; Humble has no 24.04 packages). Keep Ubuntu's OpenCV 4.6 (cv_bridge's), not NVIDIA's (`check` warns).
-  Ceres 2.1.0 from source (`ceres` step, `~/ceres`): 24.04's apt Ceres 2.2 removed `LocalParameterization`, which
-  ov_init and VINS-Fusion use; DENSE_SCHUR only, so no SuiteSparse/LAPACK/CUDA; `build` passes `-DCeres_DIR` and
-  `CMAKE_INSTALL_RPATH_USE_LINK_PATH` (libceres.so.3 vs apt's .so.4). Its network address to the laptop
+  arm64, CUDA 13.2 (SBSA-style), cuDNN 9.20, TensorRT 11.4.1 (repo.download.nvidia.com/jetson, not 10.16; trtexec in
+  /usr/bin, no --fp16: strongly typed only). Everything runs in the `jetson_humble` container (Ubuntu 22.04, Humble,
+  OpenCV 4.5, apt Ceres 2.0, CMake 3.31 at /opt/cmake off PATH, realsense2_camera 4.59.2 on librealsense 2.59.2 RSUSB
+  from source in /opt/realsense_ws: JP 7.2.2's kernel has CONFIG_HID_SENSOR_HUB unset, so ROS's V4L librealsense gets
+  no IMU). The image installs setup.yaml's apt list itself (~/jetson_humble_docker/Dockerfile: keep them in step);
+  `check` counts a ros-{distro}-X entry as there when ament finds X built from source. Ceres 2.1.0 from source
+  (`ceres` step, `~/ceres`) on every setup: 24.04's apt Ceres 2.2 removed `LocalParameterization`, which ov_init and
+  VINS-Fusion use; DENSE_SCHUR only, so no SuiteSparse/LAPACK/CUDA; `build` passes `-DCeres_DIR` and
+  `CMAKE_INSTALL_RPATH_USE_LINK_PATH` (libceres.so.3). Its network address to the laptop
   isn't known yet: `companion.ssh` in setup.yaml and the address in `config/fastdds_laptop.xml` are `SET-ME` (sync and
   the mocap launch refuse until set).
 - **PX4**: Pixhawk 6X, PX4 v1.17.0 (the user: stick with it; v1.17's docs recommend Humble), px4_msgs release/1.17
@@ -100,12 +111,19 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
   YAML, no colon in trailing comments; IMU noise = OpenVINS's x10 values x sqrt(200). `vio_pose.py --estimator
   openvins|letvins --extrinsics`; LET-VINS's Odometry ("world") is republished in `global` (~90° yaw from OpenVINS's).
   `holybro_vio_common.live_run()` is shared by openvins/letvins.launch.py.
-- **ONNX Runtime** for the Jetson's GPU is built from source (`setup_workspace.py onnxruntime`, v1.29.1, sm_87, CUDA +
-  TensorRT providers against JetPack's libraries, `--cudnn_home`/`--tensorrt_home` /usr/lib/aarch64-linux-gnu, apt
-  cmake 3.28): there's no aarch64 CUDA C++ release, and ORT < 1.24.4 doesn't build with CUDA 13.
+- **ONNX Runtime** for the Jetson's GPU is built from source in the container (`setup_workspace.py onnxruntime`,
+  v1.29.1, sm_87, CUDA + TensorRT providers against JetPack's mounted libraries, `--cudnn_home`/`--tensorrt_home`
+  /usr/lib/aarch64-linux-gnu, `onnxruntime.cmake` /opt/cmake/bin/cmake, ROS's env vars stripped like ceres/agent):
+  there's no aarch64 CUDA C++ release, ORT < 1.24.4 doesn't build with CUDA 13, and 1.29 has the TensorRT 11 code
+  (`NV_TENSORRT_MAJOR >= 11` guards; GCC >= 11.1 required, 22.04 has 11.4). Found by an x86 test build (2026-12-17,
+  vio_humble + host CUDA 13.2 + NVIDIA's ubuntu2204 x86 debs of TensorRT 11.4.0 / cuDNN 9.20 unpacked in the
+  scratchpad): the TensorRT EP includes NvInferPlugin.h (libnvinfer-headers-plugin-dev; the step now checks every header
+  and library first, `ORT_PREREQ_*`), and 1.29.1 doesn't compile with onnxruntime_USE_MEMORY_EFFICIENT_ATTENTION=OFF
+  (llm/attention.cc, also on main), so it is ON; flash-attention sources compile whatever its option says.
 - **TensorRT** (`letvins.let_device: tensorrt`, `let_trt_fp16`, `let_trt_cache`; `letvins_jetson_jazzy.patch`):
   ORT's TensorRT EP (V2 options: fp16, engine + timing cache in let_trt_cache) with the CUDA EP behind it; the engine
-  is built at the warm-up. Default stays `cuda` until the user has compared the two on a recorded run on the Jetson
+  is built at the warm-up. TensorRT 11 (the Jetson's): ORT ignores trt_fp16_enable with a warning (strongly typed
+  only), so `let_trt_fp16: false` on this branch; FP16 would need an FP16 ONNX model (not made). Default stays `cuda` until the user has compared the two on a recorded run on the Jetson
   with `let_net_check` (maps from two providers on a bag) and two replays (README "TensorRT").
 - **Jazzy vs Humble**: `openvins_jazzy.patch` / the jazzy patch use `cv_bridge.hpp` via `__has_include` (Humble only has
   `.h`), `.hpp` for image_transport and tf2_geometry_msgs (both have it); the launches set

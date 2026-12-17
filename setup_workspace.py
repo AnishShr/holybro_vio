@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Sets up this repository's colcon workspace, as setup.yaml says. Branch jetson_jazzy: the companion is a Jetson Orin
-NX on JetPack 7.2.2 (Ubuntu 24.04, CUDA 13.2, TensorRT 10.16) with ROS 2 Jazzy; the x86 Docker image (docker/) runs it
-on ROS 2 Humble. The ROS 2 in use is the one of setup.yaml's `ros` that is installed. The sources are prepared on the
-laptop and copied over, or on the Jetson itself:
+"""Sets up this repository's colcon workspace, as setup.yaml says. Branch jetson_humble: the companion is a Jetson Orin
+NX on JetPack 7.2.2 (Ubuntu 24.04, CUDA 13.2, TensorRT 11.4), and the steps marked Jetson run in its ROS 2 Humble
+container (~/jetson_humble_docker: this repository is ~/holybro_vio there). The x86 Docker image (docker/) runs it on
+Humble too, and a native Jazzy works as well. The ROS 2 in use is the one of setup.yaml's `ros` that is installed. The
+sources are prepared on the laptop and copied over, or on the Jetson itself:
 
   sources      (laptop) initialises the submodules (OpenVINS, LET-NET2, px4_msgs, the uXRCE-DDS agent, at their pinned
                commits), applies this repository's patches and copies its files (LET-NET2's ONNX model) into them; a
                patched submodule is left as it is
   sync         (laptop) copies the repository to the Jetson with rsync over ssh (no .git, none of OpenVINS's data,
                evaluation or docs, nor LET-NET2's unbuilt parts); the Jetson's build, install, log and data stay
-  check        (Jetson) lists the missing apt packages (with the apt command; runs no sudo), Python modules, RealSense
-               udev rules, the OpenCV, CUDA, cuDNN and TensorRT the build needs, and whether Ceres, ONNX Runtime and
-               the agent are installed
+  check        (Jetson) lists the missing apt packages (with the apt command; runs no sudo; a ROS package built from
+               source counts), Python modules, RealSense udev rules, the OpenCV, CUDA, cuDNN and TensorRT the build
+               needs, and whether Ceres, ONNX Runtime and the agent are installed
   ceres        (Jetson, once) builds Ceres Solver 2.1 from source into ceres.root (Ubuntu 24.04's 2.2 lacks what
                OpenVINS and VINS-Fusion use); skipped when it is there already
   onnxruntime  (Jetson, once, hours) builds ONNX Runtime with CUDA and TensorRT from source into onnxruntime.root;
@@ -22,7 +23,7 @@ laptop and copied over, or on the Jetson itself:
                jobs at a time
 
   laptop:  ./setup_workspace.py --config setup.yaml [--dry-run] sources sync
-  Jetson:  ./setup_workspace.py --config setup.yaml [--dry-run] check ceres onnxruntime agent build
+  Jetson, in the container:  ./setup_workspace.py --config setup.yaml [--dry-run] check ceres onnxruntime agent build
 
 --dry-run prints what it would do and changes nothing (check still looks). Python 3, PyYAML.
 """
@@ -45,6 +46,15 @@ STAMP = ".holybro_vio_patched"  # in a patched submodule: the patches applied an
 ORT_HEADERS = ("include/onnxruntime_cxx_api.h", "include/onnxruntime/onnxruntime_cxx_api.h")
 ORT_LIBS = ("lib/libonnxruntime.so", "lib/libonnxruntime_providers_shared.so", "lib/libonnxruntime_providers_cuda.so",
             "lib/libonnxruntime_providers_tensorrt.so")
+# What the onnxruntime step compiles and links against, and the JetPack package each comes from: headers in the
+# system include folders (/usr/include or its arch folder), libraries in --cudnn_home / --tensorrt_home. ONNX Runtime's
+# TensorRT provider includes NvInferPlugin.h, whose package libnvinfer-dev doesn't pull in
+ORT_PREREQ_HEADERS = (("cudnn_version.h", "libcudnn9-headers-cuda-13"), ("NvInferVersion.h", "libnvinfer-headers-dev"),
+                      ("NvInfer.h", "libnvinfer-headers-dev"), ("NvInferPlugin.h", "libnvinfer-headers-plugin-dev"),
+                      ("NvOnnxParser.h", "libnvonnxparsers-dev"))
+ORT_PREREQ_LIBS = (("--cudnn_home", "libcudnn.so", "libcudnn9-dev-cuda-13"),
+                   ("--tensorrt_home", "libnvinfer.so", "libnvinfer-dev"),
+                   ("--tensorrt_home", "libnvonnxparser.so", "libnvonnxparsers-dev"))
 # Ceres as the build needs it (ceres.root): its CMake package (-DCeres_DIR) and library
 CERES_CONFIG = "lib/cmake/Ceres"
 CERES_FILES = (CERES_CONFIG + "/CeresConfig.cmake", CERES_CONFIG + "/CeresConfigVersion.cmake", "lib/libceres.so")
@@ -151,6 +161,21 @@ class Setup(object):
         version = found.group(1) if found else "?"
         return [] if version == str(self.need("ceres.tag")) else ["version %s, not %s" % (version, self.need("ceres.tag"))]
 
+    def ort_prereqs_missing(self):
+        """What of CUDA, cuDNN and TensorRT the onnxruntime step needs isn't there: ["what (package)", ...]"""
+        missing = []
+        nvcc = os.path.join(self.build_arg("--cuda_home") or "/usr/local/cuda", "bin", "nvcc")
+        if not os.access(nvcc, os.X_OK):
+            missing.append("%s (cuda-toolkit)" % nvcc)
+        for header, package in ORT_PREREQ_HEADERS:
+            if not glob.glob("/usr/include/" + header) + glob.glob("/usr/include/*/" + header):
+                missing.append("%s (%s)" % (header, package))
+        for flag, lib, package in ORT_PREREQ_LIBS:
+            folder = self.build_arg(flag)
+            if not folder or not os.path.exists(os.path.join(folder, lib)):
+                missing.append("%s in %s (%s)" % (lib, folder, package))
+        return missing
+
     def build_arg(self, flag):
         """The value after flag in onnxruntime.build_args (None if flag isn't there)"""
         args = [str(a) for a in self.need("onnxruntime.build_args")]
@@ -221,8 +246,8 @@ class Setup(object):
         cmd += ["--exclude=" + e for e in self.need("companion.exclude")]
         self.run(cmd + [self.root + "/", target])
         if not self.dry:
-            log("synced to %s; on the Jetson: cd ~/%s && ./setup_workspace.py --config setup.yaml check onnxruntime "
-                "agent build" % (target, self.need("companion.path")))
+            log("synced to %s; on the Jetson, in its container (the repository is ~/holybro_vio there): "
+                "./setup_workspace.py --config setup.yaml check ceres onnxruntime agent build" % target)
 
     # ---------------------------------------------------------------------------------------------------- check
     def check(self):
@@ -234,6 +259,24 @@ class Setup(object):
                                  stderr=subprocess.DEVNULL, universal_newlines=True).stdout
             if out.strip() != "install ok installed":
                 missing.append(pkg)
+        # A ROS package built from source counts for its ros-<distro>-<name> entry (the Jetson's container builds
+        # realsense2_camera against an RSUSB librealsense): asked of ROS's package index, with ROS sourced
+        prefix = "ros-%s-" % distro
+        source_names = [p[len(prefix):].replace("-", "_") for p in missing if p.startswith(prefix)]
+        if source_names:
+            probe = ("import sys\n"
+                     "from ament_index_python.packages import get_package_prefix, PackageNotFoundError\n"
+                     "for n in sys.argv[1:]:\n"
+                     "    try:\n"
+                     "        print(n, get_package_prefix(n))\n"
+                     "    except PackageNotFoundError:\n"
+                     "        pass\n")
+            found = subprocess.run(self.ros_bash("python3 -c %s %s" % (shlex.quote(probe), " ".join(source_names))),
+                                   stdout=subprocess.PIPE, universal_newlines=True).stdout.split("\n")
+            for line in [f for f in found if f.strip()]:
+                name, where = line.split(" ", 1)
+                missing.remove(prefix + name.replace("_", "-"))
+                log("%s: built from source (%s)" % (name, where))
         modules = self.need("python_modules")
         probe = ("import importlib.util, sys; "
                  "print(' '.join(m for m in sys.argv[1:] if importlib.util.find_spec(m) is None))")
@@ -277,10 +320,16 @@ class Setup(object):
                               ("TRT_MAJOR_ENTERPRISE", "TRT_MINOR_ENTERPRISE", "TRT_PATCH_ENTERPRISE")])
         parser = glob.glob("/usr/include/NvOnnxParser.h") + glob.glob("/usr/include/*/NvOnnxParser.h")
         log("CUDA %s, cuDNN %s, TensorRT %s, its ONNX parser %s (the onnxruntime step; JetPack's: sudo apt install "
-            "nvidia-jetpack)" % (cuda.group(1) if cuda else "NOT found (%s)" % nvcc,
+            "nvidia-jetpack on the Jetson; in its container they are mounted from the Jetson: jetson_humble_docker's "
+            "jetson_humble.py mounts)" % (cuda.group(1) if cuda else "NOT found (%s)" % nvcc,
                                  "%s (%s)" % (cudnn[1], cudnn[0]) if cudnn[0] else "NOT found",
                                  "%s (%s)" % (trt[1], trt[0]) if trt[0] else "NOT found",
                                  parser[0] if parser else "NOT found"))
+        prereqs = self.ort_prereqs_missing()
+        if prereqs and self.ort_missing():
+            log("WARNING: the onnxruntime step needs %s: on the Jetson's host sudo apt install nvidia-jetpack (or the "
+                "packages named); in its container, then jetson_humble_docker's jetson_humble.py mounts again and a new "
+                "container" % ", ".join(prereqs))
         ceres = self.ceres_missing()
         log("Ceres %s in %s: %s" % (self.need("ceres.tag"), self.need("ceres.root"), "installed" if not ceres else
                                      "missing %s (the ceres step)" % ", ".join(ceres)))
@@ -342,12 +391,16 @@ class Setup(object):
                              universal_newlines=True).stdout if os.access(cmake, os.X_OK) else ""
         found = re.search(r"version (\d+)\.(\d+)", out)
         if not found or (int(found.group(1)), int(found.group(2))) < (3, 28):
-            (log if self.dry else fail)("onnxruntime.cmake %s is %s: ONNX Runtime needs CMake 3.28 or newer "
-                                        "(Ubuntu 24.04's: sudo apt install cmake)" % (cmake, "missing" if not found else
-                                                                                       found.group(0)))
-        nvcc = os.path.join(self.build_arg("--cuda_home") or "/usr/local/cuda", "bin", "nvcc")
-        if not os.access(nvcc, os.X_OK):
-            (log if self.dry else fail)("%s not found: the CUDA toolkit (sudo apt install nvidia-jetpack)" % nvcc)
+            (log if self.dry else fail)("onnxruntime.cmake %s is %s: ONNX Runtime needs CMake 3.28 or newer (the "
+                                        "jetson_humble image's /opt/cmake; Ubuntu 24.04's apt cmake)"
+                                        % (cmake, "missing" if not found else found.group(0)))
+        # Before hours of building: every header and library it needs (the first missing one stops it only then)
+        prereqs = self.ort_prereqs_missing()
+        if prereqs:
+            (log if self.dry else fail)("ONNX Runtime's build needs %s: on the Jetson's host sudo apt install "
+                                        "nvidia-jetpack (or the packages named); in its container, then "
+                                        "jetson_humble_docker's jetson_humble.py mounts again and a new container"
+                                        % ", ".join(prereqs))
         if not os.path.isdir(os.path.join(src, ".git")):
             self.run(["git", "clone", "--recursive", "--depth", "1", "--branch", self.need("onnxruntime.tag"),
                       self.need("onnxruntime.repository"), src])
@@ -356,9 +409,13 @@ class Setup(object):
                                                                                        self.need("onnxruntime.tag")))
         args = [str(a) for a in self.need("onnxruntime.build_args")]
         build_dir = os.path.join(src, "build", "Linux", "Release")
+        # Without ROS's environment: ONNX Runtime's dependencies are its own (the container's shells have ROS sourced)
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("CMAKE_PREFIX_PATH", "AMENT_PREFIX_PATH", "COLCON_PREFIX_PATH", "LD_LIBRARY_PATH",
+                            "PYTHONPATH")}
         self.run(["bash", "-c", "cd %s && ./build.sh %s --cmake_path %s --update --build"
-                  % (shlex.quote(src), " ".join(shlex.quote(a) for a in args), shlex.quote(cmake))])
-        self.run([cmake, "--install", build_dir, "--prefix", root])
+                  % (shlex.quote(src), " ".join(shlex.quote(a) for a in args), shlex.quote(cmake))], env=env)
+        self.run([cmake, "--install", build_dir, "--prefix", root], env=env)
         # The provider libraries, if the install left them out: they are loaded from libonnxruntime.so's folder
         for lib in ORT_LIBS[1:]:
             built, dest = os.path.join(build_dir, os.path.basename(lib)), os.path.join(root, lib)

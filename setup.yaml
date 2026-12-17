@@ -1,9 +1,13 @@
 # setup_workspace.py: what it checks, patches, copies and builds. Every key is required; paths are relative to this
-# file. Branch jetson_jazzy: the companion is a Jetson Orin NX on JetPack 7.2.2 (Ubuntu 24.04, CUDA 13.2, TensorRT
-# 10.16), ROS 2 Jazzy, native. The same file serves the x86 Docker image (docker/: ROS 2 Humble on Ubuntu 22.04): the
-# ROS 2 in use is the one of `ros` that is installed, and {distro} in the apt list stands for its name. It needs
-# internet for the setup (apt, the Ceres and ONNX Runtime clones, the uXRCE-DDS agent's build fetches Fast-DDS). The
-# sources are prepared on the Jetson itself (a clone of this repository there), or on the laptop and copied over (sync):
+# file. Branch jetson_humble: the companion is a Jetson Orin NX on JetPack 7.2.2 (Ubuntu 24.04, CUDA 13.2, cuDNN 9.20,
+# TensorRT 11.4), and all of this runs in a ROS 2 Humble container there (Ubuntu 22.04; ~/jetson_humble_docker, the
+# jetson_humble image, with JetPack's CUDA, cuDNN and TensorRT mounted in). That folder is the container's home, so ~
+# below is ~/jetson_humble_docker on the Jetson and this repository is ~/jetson_humble_docker/holybro_vio. The same
+# file serves the x86 Docker image (docker/, Humble too) and a native Jazzy: the ROS 2 in use is the one of `ros` that
+# is installed, and {distro} in the apt list stands for its name. It needs internet for the setup (the Ceres and ONNX
+# Runtime clones, the uXRCE-DDS agent's build fetches Fast-DDS). The sources are prepared on the Jetson (a clone of
+# this repository in ~/jetson_humble_docker/holybro_vio, sources run in the container), or on the laptop and copied
+# over (sync); the rest runs in the container:
 #   Jetson:  ./setup_workspace.py --config setup.yaml [--dry-run] sources check ceres onnxruntime agent build
 #   or laptop: ... sources sync, then Jetson: ... check ceres onnxruntime agent build
 # ceres (~15 min), onnxruntime (hours) and agent (~30 min) build once; later runs skip them when they are installed.
@@ -12,19 +16,22 @@ workspace: ros2_ws                   # the colcon workspace (its src/ holds holy
 # The ROS 2 the workspace extends (setup.bash there), by distribution: the one installed is used; with more than one
 # installed, the one ROS_DISTRO names (source its setup.bash first)
 ros:
-  jazzy: /opt/ros/jazzy              # the Jetson (JetPack 7.2 = Ubuntu 24.04)
-  humble: /opt/ros/humble            # the x86 Docker image (Ubuntu 22.04)
+  humble: /opt/ros/humble            # the Jetson's container and the x86 Docker image (Ubuntu 22.04)
+  jazzy: /opt/ros/jazzy              # a native Jazzy (Ubuntu 24.04)
 
-# Ubuntu + ROS 2 packages the build and the launch files need (check lists the missing ones; it runs no sudo). Keep
-# Ubuntu's OpenCV (4.6 on 24.04, 4.5 on 22.04: what ros-{distro}-cv-bridge is built against): check warns if another
-# libopencv-dev (JetPack's, NVIDIA's packages) is installed, as cv_bridge and let_vins would then mix two OpenCVs. No
-# libceres-dev: Ceres 2.1 is built from source (the ceres step)
+# Ubuntu + ROS 2 packages the build and the launch files need (check lists the missing ones; it runs no sudo). The
+# Jetson's container has them all (jetson_humble_docker's Dockerfile installs this list). A ros-{distro}-<name> entry
+# also counts as there when ROS finds the package <name> built from source: the container's realsense2_camera is
+# (RSUSB librealsense: JetPack 7.2's kernel has no HID sensor drivers, so apt's would get no IMU). Keep Ubuntu's
+# OpenCV (4.5 on 22.04, 4.6 on 24.04: what ros-{distro}-cv-bridge is built against): check warns if another
+# libopencv-dev (NVIDIA's) is installed, as cv_bridge and let_vins would then mix two OpenCVs. Ceres 2.1 is built from
+# source (the ceres step), whatever libceres-dev is there
 apt:
   - python3-colcon-common-extensions
   - python3-yaml
   - python3-numpy
   - python3-opencv                   # cv2: openvins_start.py reads the written config back as OpenVINS does
-  - cmake                            # the ceres, onnxruntime and agent steps (ONNX Runtime needs >= 3.28: 24.04's)
+  - cmake                            # the ceres and agent steps (ONNX Runtime's: onnxruntime.cmake)
   - libgoogle-glog-dev               # Ceres's logging (the ceres step, let_vins, camera_models)
   - libeigen3-dev
   - libopencv-dev
@@ -39,7 +46,7 @@ apt:
   - ros-{distro}-tf2-geometry-msgs
   - ros-{distro}-visualization-msgs    # let_vins's markers
   - ros-{distro}-rosidl-default-generators  # px4_msgs
-  - ros-{distro}-realsense2-camera     # the D435i driver (realsense.launch.py)
+  - ros-{distro}-realsense2-camera     # the D435i driver (realsense.launch.py); the Jetson's container: from source
   - ros-{distro}-rosbag2               # the run's bag (record:=), replays (replay.launch.py, rosbag2_py)
   - ros-{distro}-gps-msgs              # gps_msgs/GPSFix (gnss_fix.py, the UM982)
   - ros-{distro}-teleop-twist-keyboard # cmd_vel from a keyboard (px4_offboard_tests teleop, rate_teleop, vel_to_rates)
@@ -53,8 +60,9 @@ apt:
 python_modules: [numpy, yaml, cv2, rclpy, launch, launch_ros, ament_index_python, rosbag2_py, serial, gps_msgs,
                  matplotlib, tkinter]
 
-# The RealSense udev rules: without them the IMU fails with "Permission denied" (apt's ros-{distro}-librealsense2
-# doesn't install them). check warns if none of these exists
+# The RealSense udev rules: without them the camera fails with "Permission denied" (apt's ros-{distro}-librealsense2
+# doesn't install them). The Jetson's: its container sees them (/etc/udev/rules.d mounted). check warns if none of
+# these exists
 udev_rules:
   - /etc/udev/rules.d/60-librealsense2-udev-rules.rules
   - /lib/udev/rules.d/60-librealsense2-udev-rules.rules
@@ -67,7 +75,8 @@ sources:
   - path: ros2_ws/src/open_vins       # rpng/open_vins v2.7 (93adc24): ov_core, ov_init, ov_msckf
     patches:
       - ros2_ws/src/holybro_vio/patches/openvins_drone_live.patch   # IMU queue 1000, max_camera_queue, poses at rest
-      - ros2_ws/src/holybro_vio/patches/openvins_jazzy.patch        # Jazzy's .hpp headers (cv_bridge, ...)
+      - ros2_ws/src/holybro_vio/patches/openvins_jazzy.patch        # Jazzy's .hpp headers (cv_bridge, ...); Humble
+                                                                    # builds with it too
     files: {}
   - path: ros2_ws/src/LET-NET2        # linyicheng1/LET-NET2 4713802: LET-NET2 + its VINS-Fusion (let_vins)
     patches:
@@ -89,7 +98,8 @@ sources:
 # ceres::LocalParameterization, which Ceres 2.2 removed, and 2.2 is Ubuntu 24.04's (libceres-dev; it may stay
 # installed, the build doesn't use it). git clone of tag into source, cmake configure in build with cmake_args, then
 # installed into root. build passes -DCeres_DIR=<root>/lib/cmake/Ceres to colcon, and the installed programs find
-# libceres.so at run time through their RPATH. cmake_args: only what the estimators use (dense solvers, DENSE_SCHUR, on
+# libceres.so at run time through their RPATH. On Humble (the Jetson's container) Ubuntu's 2.0 would do too; 2.1 keeps
+# the three setups (container, x86 image, native Jazzy) on one version. cmake_args: only what the estimators use (dense solvers, DENSE_SCHUR, on
 # Eigen; logging through glog): no SuiteSparse, LAPACK, CUDA, gflags, tests, examples or benchmarks
 ceres:
   root: ~/ceres                      # installed here: include/ceres/, lib/libceres.so, lib/cmake/Ceres/
@@ -102,26 +112,31 @@ ceres:
                -DBUILD_EXAMPLES=OFF, -DBUILD_BENCHMARKS=OFF, -DPROVIDE_UNINSTALL_TARGET=OFF, -DCUDA=OFF,
                -DSUITESPARSE=OFF, -DCXSPARSE=OFF, -DLAPACK=OFF, -DGFLAGS=OFF, -DMINIGLOG=OFF, -DEIGENSPARSE=ON]
 
-# onnxruntime (on the Jetson, once): ONNX Runtime with its CUDA and TensorRT providers, for LET-NET2 on the GPU
-# (holybro_vio.yaml letvins.let_device cuda | tensorrt). Microsoft publishes no C++ build of it for the Jetson (its
-# aarch64 archive is CPU only; the Jetson wheels are Python), so it is built from source: git clone of tag into source,
-# build.sh with build_args, then installed into root. let_vins is built against root (-DONNXRUNTIME_ROOTDIR) and finds
-# it there at run time (RPATH). Hours on an Orin, ~15 GB. The x86 Docker image has Microsoft's x64 release instead.
+# onnxruntime (on the Jetson, in its container, once): ONNX Runtime with its CUDA and TensorRT providers, for LET-NET2
+# on the GPU (holybro_vio.yaml letvins.let_device cuda | tensorrt). Microsoft publishes no C++ build of it for the
+# Jetson (its aarch64 archive is CPU only; the Jetson wheels are Python), so it is built from source against the
+# JetPack libraries mounted into the container: git clone of tag into source, build.sh with build_args (without ROS's
+# environment), then installed into root. let_vins is built against root (-DONNXRUNTIME_ROOTDIR) and finds it there at
+# run time (RPATH). Hours on an Orin, ~15 GB. The x86 Docker image has Microsoft's x64 release instead.
 onnxruntime:
   root: ~/onnxruntime                # installed here: include/onnxruntime/, lib/libonnxruntime.so + the providers
   source: ~/onnxruntime_src          # the checkout and its build folder (build/Linux/Release); can go once installed
   repository: https://github.com/microsoft/onnxruntime.git
-  tag: v1.29.1                       # the newest release (2026-09). CUDA 13 (JetPack 7.2's) needs 1.24.4 or newer:
-                                     # 1.22 doesn't build against it
-  cmake: /usr/bin/cmake              # >= 3.28: Ubuntu 24.04's
-  # JetPack 7.2's CUDA in /usr/local/cuda, cuDNN and TensorRT in the system folders (aarch64-linux-gnu). Orin's GPU only
-  # (sm_87); no unit tests; no attention kernels (LLM-only, hours of compiling); warnings not fatal (CUDA 13's
-  # deprecations)
+  tag: v1.29.1                       # CUDA 13 (JetPack 7.2's) needs 1.24.4 or newer (1.22 doesn't build against
+                                     # it); TensorRT 11 (JetPack 7.2.2's) needs code 1.29 has
+  cmake: /opt/cmake/bin/cmake        # >= 3.28: the jetson_humble image's (Ubuntu 22.04's is 3.22)
+  # JetPack 7.2's CUDA in /usr/local/cuda, cuDNN and TensorRT in the system folders (aarch64-linux-gnu), mounted into
+  # the container at the same paths (headers in /usr/include/aarch64-linux-gnu: TensorRT's provider also needs
+  # NvInferPlugin.h, libnvinfer-headers-plugin-dev; the step checks all of them first). Orin's GPU only (sm_87); no unit
+  # tests; flash attention off (LLM-only; 1.29 still compiles its sources, much of the hours); memory-efficient
+  # attention on: with it off 1.29.1 doesn't compile (core/providers/cuda/llm/attention.cc uses
+  # kCutlassSafeMaskFilterValue, defined only with it on; still so on main, 2026-12-17); warnings not fatal (CUDA
+  # 13's deprecations)
   build_args: [--config, Release, --build_shared_lib, --skip_tests, --parallel, "4", --compile_no_warning_as_error,
                --use_cuda, --cuda_home, /usr/local/cuda, --cudnn_home, /usr/lib/aarch64-linux-gnu,
                --use_tensorrt, --tensorrt_home, /usr/lib/aarch64-linux-gnu,
                --cmake_extra_defines, CMAKE_CUDA_ARCHITECTURES=87, onnxruntime_BUILD_UNIT_TESTS=OFF,
-               onnxruntime_USE_FLASH_ATTENTION=OFF, onnxruntime_USE_MEMORY_EFFICIENT_ATTENTION=OFF]
+               onnxruntime_USE_FLASH_ATTENTION=OFF, onnxruntime_USE_MEMORY_EFFICIENT_ATTENTION=ON]
 
 # agent (on the Jetson, once): PX4's uXRCE-DDS agent (MicroXRCEAgent), built outside the colcon workspace as PX4's
 # docs build it: its superbuild fetches and builds its own Fast-DDS 2.14 and Fast-CDR 2.2. In the workspace (colcon.pkg)
@@ -142,7 +157,8 @@ agent:
 companion:
   ssh: SET-ME                        # the Jetson: user@address on the network the laptop shares with it (its Wi-Fi).
                                      # sync refuses to run until this is set
-  path: holybro_vio                  # the repository there, relative to its home (holybro_vio.yaml files.data_dir)
+  path: jetson_humble_docker/holybro_vio  # the repository there, relative to its home: in the container's home
+                                     # (~/holybro_vio inside; holybro_vio.yaml files.data_dir)
   exclude:
     - .git
     - ros2_ws/build/
