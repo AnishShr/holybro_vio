@@ -1,0 +1,15 @@
+diff --git a/cmake/onnxruntime_providers_cuda.cmake b/cmake/onnxruntime_providers_cuda.cmake
+index 535b79b..847ce43 100644
+--- a/cmake/onnxruntime_providers_cuda.cmake
++++ b/cmake/onnxruntime_providers_cuda.cmake
+@@ -425,7 +425,9 @@
+     if (CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 13.0)
+       foreach(inc_dir ${CUDAToolkit_INCLUDE_DIRS})
+         if (EXISTS "${inc_dir}/cccl")
+-          if (UNIX AND CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 13.3 AND CMAKE_CUDA_COMPILER_VERSION VERSION_LESS 13.4)
++          # holybro_vio: from 13.2 (JetPack 7.2.2's), which fails the same way (the host compile of
++          # contrib_ops/cuda/math/bias_softmax_impl.cu); a no-op where the headers lack the pattern
++          if (UNIX AND CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 13.2 AND CMAKE_CUDA_COMPILER_VERSION VERSION_LESS 13.4)
+             # Generate cudafe++-parseable copies of the CCCL headers that contain global-qualified
+             # partial specializations (see ort_cuda133_patch_cccl_header above) and put the fixed
+             # directory ahead of the toolkit cccl include so the corrected headers win.

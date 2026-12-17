@@ -18,9 +18,9 @@ Jetson it runs:
 | | |
 |---|---|
 | Flight controller | Pixhawk 6X on the Pixhawk Jetson Baseboard, PX4 v1.17.0 |
-| Companion | Jetson Orin NX (16 GB or 8 GB: `free -h` tells), JetPack 7.2.2 (L4T r39.2: CUDA 13.2, cuDNN 9, TensorRT 10.16) |
+| Companion | Jetson Orin NX (16 GB or 8 GB: `free -h` tells), JetPack 7.2.2 (L4T r39.2: CUDA 13.2, cuDNN 9.20, TensorRT 11.4) |
 | OS / ROS | Ubuntu 24.04, ROS 2 Jazzy, native |
-| Camera | Intel RealSense D435i, front: infra1 + infra2 640x360 at 15 Hz, IMU at ~200 Hz, IR projector off |
+| Camera | Intel RealSense D435i, front: infra1 + infra2 640x360 at 15 Hz, IMU at ~200 Hz, IR projector off; driver built from source (RSUSB, the `realsense` step) |
 | GPU | LET-NET2 through ONNX Runtime 1.29.1 with its CUDA and TensorRT providers, built on the Jetson for the Orin's GPU (sm_87) ("TensorRT") |
 | PX4 link | uXRCE-DDS over the baseboard's switch: Jetson 10.41.10.1, PX4 10.41.10.2, UDP 8888, ROS domain 10 |
 | Local position | PX4's EKF on the kit's GPS, outdoors |
@@ -91,8 +91,8 @@ laptop's Jazzy (x86, Ubuntu 24.04), including LET-NET2 on TensorRT, and built in
 - `ros2_ws/src/px4_offboard_tests`: the offboard tests with the X650's configs, their SITL copies (`*_sitl.yaml`,
   "Offboard tests in SITL") and `agent.launch.py`.
 - `third_party/Micro-XRCE-DDS-Agent`: git submodule, eProsima v2.4.3, built outside the workspace (the `agent` step).
-- `setup.yaml` + `setup_workspace.py`: the setup steps `sources | sync | check | ceres | onnxruntime | agent | build`,
-  with `--dry-run`.
+- `setup.yaml` + `setup_workspace.py`: the setup steps
+  `sources | sync | check | realsense | ceres | onnxruntime | agent | build`, with `--dry-run`.
 - `tools/`: on the laptop: the mocap client (`mocap_laptop.launch.py`), the live window (`view_laptop.launch.py`),
   `plot_vio_gt.py`, `bag_for_humble.py` (a Jetson run's bag for the Humble Docker image).
 - `docker/`: a Humble image to build and replay off the Jetson, on an x86 computer with an NVIDIA GPU ("Docker"). The
@@ -101,17 +101,23 @@ laptop's Jazzy (x86, Ubuntu 24.04), including LET-NET2 on TensorRT, and built in
 
 ## The Jetson (once)
 
-1. **JetPack 7.2.2** (L4T r39.2: Ubuntu 24.04, CUDA 13.2, cuDNN 9, TensorRT 10.16), as it is on the Jetson
-   (`cat /etc/nv_tegra_release` says R39). The ONNX Runtime build needs CUDA's compiler and the cuDNN and TensorRT
-   headers: `sudo apt install nvidia-jetpack` if `check` says one is missing (it looks for
-   `/usr/local/cuda/bin/nvcc`, `cudnn_version.h`, `NvInferVersion.h` and `NvOnnxParser.h`). Highest power mode:
-   `sudo nvpmodel -q` shows it, `sudo nvpmodel -m 0` sets MAXN.
+1. **JetPack 7.2.2** (L4T r39.2: Ubuntu 24.04, CUDA 13.2, cuDNN 9.20, TensorRT 11.4), as it is on the Jetson
+   (`cat /etc/nv_tegra_release` says R39). Nothing below changes JetPack's kernel, its modules, the GPU driver, CUDA,
+   cuDNN or TensorRT: the setup steps build into your home folder, and ONNX Runtime only builds against JetPack's
+   libraries. The ONNX Runtime build needs CUDA's compiler and the cuDNN and TensorRT headers and libraries:
+   `sudo apt install nvidia-jetpack` (JetPack's own packages; it adds what is missing) if `check` says one is missing
+   (it looks for `/usr/local/cuda/bin/nvcc`, `cudnn_version.h`, `NvInferVersion.h`, `NvInfer.h`, `NvInferPlugin.h`
+   (`libnvinfer-headers-plugin-dev`), `NvOnnxParser.h`, `libcudnn.so`, `libnvinfer.so` and `libnvonnxparser.so`; the
+   `onnxruntime` step checks them again before it starts). Highest power mode: `sudo nvpmodel -q` shows it,
+   `sudo nvpmodel -m 0` sets MAXN.
 2. **ROS 2 Jazzy** from apt (`ros-jazzy-ros-base`), as on any Ubuntu 24.04 arm64. Jazzy, not Humble: Humble has no
    packages for Ubuntu 24.04.
-3. **OpenCV**: keep Ubuntu's 4.6 (`libopencv-dev`), which `ros-jazzy-cv-bridge` is built against. If NVIDIA's
-   OpenCV (`nvidia-opencv`) is installed too, `check` warns: let_vins would mix two OpenCVs. Remove it
-   (`sudo apt purge nvidia-opencv 'libopencv*' 'opencv-*'`), then
-   `sudo apt install libopencv-dev python3-opencv ros-jazzy-cv-bridge`.
+3. **OpenCV**: let_vins needs Ubuntu's 4.6 (`libopencv-dev`), which `ros-jazzy-cv-bridge` is built against.
+   `check` prints the `libopencv-dev` it finds, and warns if it isn't Ubuntu's (a version without `+dfsg`: NVIDIA's,
+   from JetPack): let_vins would then mix two OpenCVs. **Don't purge NVIDIA's OpenCV to make room**: JetPack's
+   `nvidia-jetpack` depends on it, so apt would remove that too, and a later `sudo apt autoremove` would then offer
+   CUDA, cuDNN and TensorRT for removal. If `check` warns, stop there: the `jetson_humble` branch runs all of this in
+   a container with its own OpenCV and leaves the Jetson's as it is.
 4. **Memory and swap**: `free -h` (the Orin NX has 16 GB or 8 GB). setup.yaml's job counts are for 16 GB
    (`--parallel 4` in `onnxruntime.build_args`, `ceres.jobs` 4, `agent.jobs` 4, `colcon.jobs` 4). On 8 GB use
    `--parallel 2`, `colcon.jobs` 3. Add swap before the ONNX Runtime build (8 GB; 16 GB on the 8 GB module):
@@ -138,7 +144,7 @@ laptop's Jazzy (x86, Ubuntu 24.04), including LET-NET2 on TensorRT, and built in
    ./setup_workspace.py --config setup.yaml sources   # submodules, patches, the LET-NET2 model
    ./setup_workspace.py --config setup.yaml check     # what is missing (prints the apt command), OpenCV, CUDA, TensorRT
    tmux new -s build                                  # the builds take hours
-   ./setup_workspace.py --config setup.yaml ceres onnxruntime agent build
+   ./setup_workspace.py --config setup.yaml realsense ceres onnxruntime agent build
    ```
 
    - **`sources`** initialises the submodules at their pinned commits, applies the patches and copies the LET-NET2
@@ -147,8 +153,16 @@ laptop's Jazzy (x86, Ubuntu 24.04), including LET-NET2 on TensorRT, and built in
      `sources` again, and `build` again (a patch change needs a rebuild).
    - **`check`** installs nothing. It reports the ROS 2 it uses (Jazzy here), the apt packages that are missing (as one
      `sudo apt install ...` line), the Python modules it can't import, the RealSense udev rules, OpenCV's version,
-     CUDA, cuDNN and TensorRT, whether Ceres, ONNX Runtime and the agent are installed, and the memory, swap and
-     cores. Install what it lists and run it again until it passes.
+     CUDA, cuDNN and TensorRT (and any header or library the ONNX Runtime build would miss), whether the RealSense
+     driver, Ceres, ONNX Runtime and the agent are installed, and the memory, swap and cores. Install what it lists
+     and run it again until it passes. On the Jetson it doesn't ask for `ros-jazzy-realsense2-camera` (the
+     `realsense` step builds the driver) but for what that step builds with (`realsense.apt`: libusb, libudev,
+     pkg-config, diagnostic_updater).
+   - **`realsense`** (once, ~30 min) builds the D435i's driver ("RealSense", item 7): librealsense v2.59.2 with its
+     RSUSB backend into `~/librealsense` (no CUDA), then realsense-ros 4.59.2 against it in its own workspace
+     `~/realsense_ws`. `setup_workspace.py` sources that workspace on top of ROS for `check` and `build`, so the
+     holybro_vio workspace's `install/setup.bash` brings `realsense2_camera` along: run `realsense` before `build`
+     (`build` warns otherwise).
    - **`ceres`** (once, ~15 min) builds Ceres 2.1.0 into `~/ceres`, without CUDA, LAPACK or SuiteSparse (the
      estimators solve with DENSE_SCHUR). Ubuntu 24.04's `libceres-dev` is 2.2, which removed `LocalParameterization`;
      OpenVINS and VINS-Fusion use it. `build` finds it there (`-DCeres_DIR`), and the programs find
@@ -156,7 +170,16 @@ laptop's Jazzy (x86, Ubuntu 24.04), including LET-NET2 on TensorRT, and built in
    - **`onnxruntime`** (once, hours, ~10 GB in `~/onnxruntime_src`) builds ONNX Runtime v1.29.1 with its CUDA and
      TensorRT providers for the Orin's GPU (sm_87) into `~/onnxruntime`, against JetPack's CUDA, cuDNN and TensorRT.
      There is no published C++ build of it for the Jetson, and versions before 1.24.4 don't build with CUDA 13. It needs
-     CMake 3.28 or newer: Ubuntu 24.04's (`cmake` in `check`'s list).
+     CMake 3.28 or newer: Ubuntu 24.04's (`cmake` in `check`'s list). It checks CUDA's compiler and the cuDNN and
+     TensorRT headers and libraries first, and builds without ROS's environment. It applies this repository's patch to
+     the checkout (`onnxruntime.patches`): ONNX Runtime's workaround for a CUDA header that GCC rejects
+     (`cub/device/device_transform.cuh`: "global qualification of class name is invalid", on
+     `contrib_ops/cuda/math/bias_softmax_impl.cu` at ~98 %) is on for CUDA 13.3 only, and 13.2 needs it too. The
+     workaround writes corrected copies of the header into the build folder; CUDA's own stay as they are. To check that
+     the patch is in: `grep -n "VERSION_GREATER_EQUAL 13.2" ~/onnxruntime_src/cmake/onnxruntime_providers_cuda.cmake`
+     prints line 430, and once configured `ls ~/onnxruntime_src/build/Linux/Release/cccl_cuda13_fix/cub/device/`
+     lists `device_transform.cuh`. Memory-efficient attention is on in `build_args`: with it off, 1.29.1 doesn't
+     compile.
    - **`agent`** (once, ~30 min) builds PX4's uXRCE-DDS agent with its own Fast-DDS into `~/microxrcedds_agent`. It
      isn't built in the colcon workspace, so it brings the Fast-DDS and Fast-CDR v2.4.3 was released with, whatever
      the ROS 2 has.
@@ -170,17 +193,32 @@ laptop's Jazzy (x86, Ubuntu 24.04), including LET-NET2 on TensorRT, and built in
      launch or config file) or a change to its `CMakeLists.txt`. Edits to existing launch, config and script files
      need none (`--symlink-install`).
    - Or prepare the sources on the laptop and copy them over: set `companion.ssh` in setup.yaml to `<user>@<jetson>`,
-     then `./setup_workspace.py --config setup.yaml sources sync` on the laptop and `check ceres onnxruntime agent
-     build` on the Jetson. `sync` rsyncs the repository without `.git`, OpenVINS's data and docs and LET-NET2's unbuilt
-     parts, and leaves the Jetson's `build/`, `install/`, `log/` and `data/` alone; it overwrites edits made on the
-     Jetson.
+     then `./setup_workspace.py --config setup.yaml sources sync` on the laptop and `check realsense ceres onnxruntime
+     agent build` on the Jetson. `sync` rsyncs the repository without `.git`, OpenVINS's data and docs and LET-NET2's
+     unbuilt parts, and leaves the Jetson's `build/`, `install/`, `log/` and `data/` alone; it overwrites edits made on
+     the Jetson.
 
-7. **RealSense**: `ros-jazzy-realsense2-camera` (in `check`'s list) and the udev rules. Without the rules the driver
-   starts but the IMU fails with `Permission denied`; `check` warns and says how to install them (the laptop's
-   `/lib/udev/rules.d/60-librealsense2-udev-rules.rules` into `/etc/udev/rules.d/`, then
-   `sudo udevadm control --reload-rules && sudo udevadm trigger`, and replug the camera). On the Jetson, apt's
-   librealsense uses its RSUSB backend: check the IMU first ("Step 1. Camera alone"), and if it doesn't come, that is
-   the first suspect.
+7. **RealSense**: the `realsense` step's driver, not apt's. ROS's apt librealsense (under `ros-jazzy-realsense2-camera`)
+   reads the IMU through the kernel's HID sensor drivers, and JetPack 7.2.2's kernel has none
+   (`zcat /proc/config.gz | grep HID_SENSOR_HUB` says `is not set`): the images come, the IMU never does (seen in the
+   `jetson_humble` container on this Jetson). librealsense's RSUSB backend reads images and IMU over USB instead,
+   with no kernel module and no kernel patch. **Don't** run librealsense's `scripts/patch-realsense-ubuntu-*.sh` or
+   install Intel's `librealsense2-dkms` on the Jetson: they rebuild JetPack's kernel modules. If apt's
+   `ros-jazzy-realsense2-camera` is installed already it can stay: the sourced workspaces put the `realsense` step's
+   driver in front of it, and that driver finds its own librealsense first even though apt's (2.59.1) has the same
+   library name and ROS puts its folder on `LD_LIBRARY_PATH` (an old-style RPATH, which the loader searches before
+   `LD_LIBRARY_PATH`). `check` prints which librealsense the driver loads (`realsense2_camera loads
+   .../librealsense/lib/librealsense2.so.2.59`) and warns if it isn't the step's.
+   `sudo apt remove ros-jazzy-realsense2-camera ros-jazzy-librealsense2` tidies up and touches nothing of JetPack's.
+   Then the udev rules (sudo, once, after the `realsense` step); without them the camera fails with
+   `Permission denied`:
+
+   ```bash
+   sudo cp ~/librealsense_src/config/99-realsense-libusb.rules /etc/udev/rules.d/
+   sudo udevadm control --reload-rules && sudo udevadm trigger      # then replug the camera
+   ```
+
+   `~/librealsense/bin/rs-enumerate-devices` lists the camera, its firmware and its streams (IMU included).
 
 ## PX4 (Pixhawk 6X)
 
@@ -321,8 +359,10 @@ ros2 topic hz /camera/infra1/camera_info         # about 15: one per image; Ctrl
 ros2 topic hz /camera/infra2/camera_info         # about 15; Ctrl-C
 ```
 
-No IMU, or an IMU far from 200 Hz, with the images fine: apt's librealsense (RSUSB backend) on the Jetson is the first
-suspect. Then stop the camera with Ctrl-C in window 1 (Ctrl-b, then n switches windows).
+No IMU, or an IMU far from 200 Hz, with the images fine: the driver isn't the `realsense` step's. `ros2 pkg prefix
+realsense2_camera` must print `/home/<user>/realsense_ws/install/realsense2_camera` (`/opt/ros/jazzy`: apt's, which
+gets no IMU on this kernel; run `realsense`, then `build`, and open a new terminal). Then stop the camera with Ctrl-C
+in window 1 (Ctrl-b, then n switches windows).
 
 ### Step 2. Bench test: the VIO with the drone still (motors off)
 
@@ -1384,7 +1424,11 @@ pose (when the bag received it minus its stamp) and the gaps between poses.
 `letvins.let_device` in `holybro_vio.yaml` picks how ONNX Runtime runs LET-NET2:
 - `cuda` (the default): ONNX Runtime's CUDA kernels.
 - `tensorrt`: ONNX Runtime hands the model to TensorRT (JetPack's), which builds an engine for this GPU; the CUDA
-  provider stays behind it for any part TensorRT doesn't take. `let_trt_fp16: true` lets TensorRT run layers in FP16.
+  provider stays behind it for any part TensorRT doesn't take. `let_trt_fp16` stays `false` on the Jetson: JetPack
+  7.2.2's TensorRT 11 builds a network only in the precisions its model has (FP32 for LET-NET2's), and ONNX Runtime
+  ignores the FP16 flag with `[TensorRT EP] ... precision flags (BF16 / FP16 / INT8) have been removed and no longer
+  have an effect`. FP16 there needs an FP16 copy of the model. With TensorRT 10 (the laptop's earlier runs, below)
+  the flag works.
 - `cpu`: no GPU, to tell whether the GPU is the problem.
 
 TensorRT builds the engine at LET-NET2's first run (the warm-up, before `subscribed:`) and keeps it in
@@ -1400,7 +1444,7 @@ engine is for one TensorRT version and one GPU: delete the folder after a JetPac
    ```bash
    ros2 run let_vins let_net_check --model ~/holybro_vio/ros2_ws/src/LET-NET2/weight/letnet2_desc.onnx \
      --bag ~/holybro_vio/data/<run>/bag --topic /camera/infra1/image_rect_raw --frames 0 \
-     --a cuda --b tensorrt --trt-fp16 true --trt-cache ~/.cache/holybro_vio/tensorrt
+     --a cuda --b tensorrt --trt-fp16 false --trt-cache ~/.cache/holybro_vio/tensorrt
    ```
 
    It prints the time per image for each, and how many 8-bit levels the two maps differ by: the mean, the maximum and
@@ -1417,6 +1461,15 @@ On the laptop (2026-12-17, RTX 5060 Laptop, ONNX Runtime 1.29.1, TensorRT 10.16;
 | cpu vs cuda | 2.21 vs 1.31 | 0.035 | 1 | 0 |
 | cuda vs tensorrt FP32 | 1.25 vs 0.79 | 0.053 | 3 | 0.006 % |
 | cuda vs tensorrt FP16 | 1.25 vs 0.73 | 0.123 | 4 | 0.016 % |
+
+With TensorRT 11.4 (JetPack 7.2.2's version), the same day: ONNX Runtime 1.29.1 built from source as the `onnxruntime`
+step builds it (with the patch, CUDA 13.2, x86 TensorRT 11.4 and cuDNN 9.20), `--trt-fp16 false`:
+
+| `--a` vs `--b` | ms per image | map difference: mean | max | values off by > 1 level |
+|---|---|---|---|---|
+| cuda vs tensorrt FP32 | 1.21 vs 0.77 | 0.054 | 3 | 0.006 % |
+
+The engine took 3.5 s to build and 12 ms to load from the cache.
 
 On the Orin the result should be of the same order: a mean well under one level and almost no value off by more than
 one. The replays: the same Hz and delay, and paths that differ no more than two replays with one setting do. On the
@@ -1497,9 +1550,9 @@ vio_humble work, unchanged). **`patches/letvins_jetson.patch`** on top of it: ca
 ONNX Runtime path (`ONNXRUNTIME_ROOTDIR`) + RPATH, no result file, and the parameters `publish_tf`, `publish_path`
 and `max_image_queue`; it also prints `subscribed: ...` once LET-NET2 is warm and the subscriptions are up.
 **`patches/letvins_jetson_jazzy.patch`** on top of both: the same cv_bridge include for Jazzy and Humble;
-`let_device: tensorrt` (ONNX Runtime's TensorRT provider with FP16 and the engine cache, `let_trt_fp16` and
-`let_trt_cache` in `vins.yaml`, which `letvins_start.py` writes; `let_image_node`'s `trt_fp16` and `trt_cache`
-parameters); and `let_net_check`, which compares LET-NET2's maps from two providers on a bag ("TensorRT").
+`let_device: tensorrt` (ONNX Runtime's TensorRT provider with FP16, on TensorRT 10 only, and the engine cache;
+`let_trt_fp16` and `let_trt_cache` in `vins.yaml`, which `letvins_start.py` writes; `let_image_node`'s `trt_fp16` and
+`trt_cache` parameters); and `let_net_check`, which compares LET-NET2's maps from two providers on a bag ("TensorRT").
 
 ## What has been checked
 
@@ -1540,6 +1593,16 @@ untested ("Not tested / open").
   `ros2 bag record` while played (all 9 topics, 33280 messages), converted, then replayed in the image: OpenVINS
   15.0 Hz, 14.1 m, final (-0.19, 0.05, -0.05) m as from the original bag; LET-VINS 15.0 Hz, 14.5 m.
 - `let_net.cpp` (with the TensorRT code) also compiles against ONNX Runtime 1.22.0's headers (the Docker image's).
+- Later the same day, the fixes from `jetson_humble`'s work on the Jetson and on x86 (in the vio_humble image with
+  CUDA 13.2 and NVIDIA's x86 TensorRT 11.4 / cuDNN 9.20): ONNX Runtime 1.29.1 built from source with the
+  `onnxruntime` step's arguments and the CCCL patch (arch 87 and 120): the whole build passes
+  (`bias_softmax_impl.cu` included, which stops at ~98 % without the patch, with GCC 11 and 13), and `let_net_check`
+  cuda vs tensorrt on `hover_1` gives the TensorRT 11.4 row in "TensorRT". Natively on the laptop's Jazzy, into a
+  scratch folder: the `realsense` step builds librealsense v2.59.2 (RSUSB) and realsense-ros 4.59.2 in 2 min 31 s
+  with 12 jobs; with apt's `ros-jazzy-librealsense2` 2.59.1 installed and ROS sourced, the driver and
+  `rs-enumerate-devices` load the step's librealsense (checked with `ldd`; with a RUNPATH they loaded apt's, hence
+  the old-style RPATH); `check`'s Jetson branch (forced on the laptop) skips `ros-jazzy-realsense2-camera`, asks for
+  the step's packages and reports the loaded library. Not run with a camera on the laptop.
 
 **jetson_x650, 2026-12-10:** in the laptop's Humble container (vio_humble image: x86, an RTX GPU, Ubuntu's OpenCV
 4.5, Ceres 2.1, ONNX Runtime 1.22.0's x86 GPU release), on a copy of the repository. This checks the code, the
@@ -1603,10 +1666,12 @@ patches and the build on x86-64; the Jetson is aarch64 (ARM), and its own parts 
 
 ## Not tested / open
 
-- Everything on the X650 and the Jetson: the ONNX Runtime 1.29.1 build (aarch64, CUDA 13.2 + TensorRT 10.16, sm_87;
-  the `--cudnn_home`/`--tensorrt_home` paths in setup.yaml assume JetPack's packages in `/usr/lib/aarch64-linux-gnu`),
-  the Ceres build on arm64, LET-NET2's speed on the Orin NX (CUDA and TensorRT, the engine's build time), the D435i's
-  IMU through Jazzy's apt librealsense on the Jetson, the baseboard's Ethernet addresses.
+- Everything on the X650 and natively on the Jetson: the ONNX Runtime 1.29.1 build (aarch64, CUDA 13.2 + TensorRT
+  11.4, sm_87; the `--cudnn_home`/`--tensorrt_home` paths in setup.yaml assume JetPack's packages in
+  `/usr/lib/aarch64-linux-gnu`; being built in the `jetson_humble` container on this Jetson, 2026-12-17), the Ceres
+  build on arm64, the `realsense` step on arm64 (its RSUSB driver gave images and IMU in the `jetson_humble`
+  container on this Jetson), LET-NET2's speed on the Orin NX (CUDA and TensorRT, the engine's build time), the
+  baseboard's Ethernet addresses.
 - `let_device: tensorrt` on the Orin: `let_net_check` and the replays ("TensorRT") decide; `cuda` until then.
 - Jazzy on the Jetson against PX4's agent and the laptop (Jazzy both sides now; the agent is unchanged).
 - The X650's hover thrust, vibration (IMU noise), and the heights in the configs for your field.

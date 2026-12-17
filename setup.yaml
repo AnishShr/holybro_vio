@@ -1,12 +1,16 @@
 # setup_workspace.py: what it checks, patches, copies and builds. Every key is required; paths are relative to this
-# file. Branch jetson_jazzy: the companion is a Jetson Orin NX on JetPack 7.2.2 (Ubuntu 24.04, CUDA 13.2, TensorRT
-# 10.16), ROS 2 Jazzy, native. The same file serves the x86 Docker image (docker/: ROS 2 Humble on Ubuntu 22.04): the
-# ROS 2 in use is the one of `ros` that is installed, and {distro} in the apt list stands for its name. It needs
-# internet for the setup (apt, the Ceres and ONNX Runtime clones, the uXRCE-DDS agent's build fetches Fast-DDS). The
-# sources are prepared on the Jetson itself (a clone of this repository there), or on the laptop and copied over (sync):
-#   Jetson:  ./setup_workspace.py --config setup.yaml [--dry-run] sources check ceres onnxruntime agent build
-#   or laptop: ... sources sync, then Jetson: ... check ceres onnxruntime agent build
-# ceres (~15 min), onnxruntime (hours) and agent (~30 min) build once; later runs skip them when they are installed.
+# file. Branch jetson_jazzy: the companion is a Jetson Orin NX on JetPack 7.2.2 (Ubuntu 24.04, CUDA 13.2, cuDNN 9.20,
+# TensorRT 11.4), ROS 2 Jazzy, native. The same file serves the x86 Docker image (docker/: ROS 2 Humble on Ubuntu
+# 22.04): the ROS 2 in use is the one of `ros` that is installed, and {distro} in the apt list stands for its name. It
+# needs internet for the setup (apt, the librealsense, Ceres and ONNX Runtime clones, the uXRCE-DDS agent's build
+# fetches Fast-DDS). The sources are prepared on the Jetson itself (a clone of this repository there), or on the laptop
+# and copied over (sync):
+#   Jetson:  ./setup_workspace.py --config setup.yaml [--dry-run] sources check realsense ceres onnxruntime agent build
+#   or laptop: ... sources sync, then Jetson: ... check realsense ceres onnxruntime agent build
+# realsense (~30 min), ceres (~15 min), onnxruntime (hours) and agent (~30 min) build once, into this user's home
+# (no sudo); later runs skip them when they are installed. None of them installs, replaces or changes anything of
+# JetPack's (the kernel and its modules, the GPU driver, CUDA, cuDNN, TensorRT): ONNX Runtime only builds against
+# JetPack's CUDA, cuDNN and TensorRT.
 
 workspace: ros2_ws                   # the colcon workspace (its src/ holds holybro_vio and the sources below)
 # The ROS 2 the workspace extends (setup.bash there), by distribution: the one installed is used; with more than one
@@ -39,7 +43,8 @@ apt:
   - ros-{distro}-tf2-geometry-msgs
   - ros-{distro}-visualization-msgs    # let_vins's markers
   - ros-{distro}-rosidl-default-generators  # px4_msgs
-  - ros-{distro}-realsense2-camera     # the D435i driver (realsense.launch.py)
+  - ros-{distro}-realsense2-camera     # the D435i driver (realsense.launch.py). Not on a Jetson: the realsense step
+                                       # builds it there (check asks for it everywhere else)
   - ros-{distro}-rosbag2               # the run's bag (record:=), replays (replay.launch.py, rosbag2_py)
   - ros-{distro}-gps-msgs              # gps_msgs/GPSFix (gnss_fix.py, the UM982)
   - ros-{distro}-teleop-twist-keyboard # cmd_vel from a keyboard (px4_offboard_tests teleop, rate_teleop, vel_to_rates)
@@ -53,8 +58,9 @@ apt:
 python_modules: [numpy, yaml, cv2, rclpy, launch, launch_ros, ament_index_python, rosbag2_py, serial, gps_msgs,
                  matplotlib, tkinter]
 
-# The RealSense udev rules: without them the IMU fails with "Permission denied" (apt's ros-{distro}-librealsense2
-# doesn't install them). check warns if none of these exists
+# The RealSense udev rules: without them the camera fails with "Permission denied" (apt's ros-{distro}-librealsense2
+# doesn't install them; the Jetson's: realsense.source/config/99-realsense-libusb.rules, README). check warns if none
+# of these exists
 udev_rules:
   - /etc/udev/rules.d/60-librealsense2-udev-rules.rules
   - /lib/udev/rules.d/60-librealsense2-udev-rules.rules
@@ -85,6 +91,42 @@ sources:
     patches: []
     files: {}
 
+# realsense (on the Jetson, once): the D435i's driver from source. ROS's apt librealsense (under
+# ros-{distro}-realsense2-camera) reads the IMU through the kernel's HID sensor drivers, and JetPack 7.2.2's kernel
+# has none (CONFIG_HID_SENSOR_HUB is not set): the images come, the IMU never does. librealsense's RSUSB backend reads
+# the images and the IMU over USB (libusb) instead, with no kernel module or kernel patch (don't run librealsense's
+# patch-realsense-*.sh scripts or install Intel's librealsense2-dkms on the Jetson: they change JetPack's kernel
+# modules). git clone of tag into source, cmake configure in build with cmake_args (no CUDA), installed into root;
+# then realsense-ros (ros_tag) cloned into ros_workspace/src and colcon-built there with ros_cmake_args against root
+# (-Drealsense2_DIR). Both in this user's home: nothing in the system folders, no sudo. Both link with an old-style
+# RPATH (--disable-new-dtags), which the loader searches before LD_LIBRARY_PATH: ROS's apt librealsense (2.59.1 on
+# Jazzy) has the same soname, librealsense2.so.2.59, and with ROS sourced its folder is on LD_LIBRARY_PATH, so a
+# RUNPATH would lose to it (seen on the laptop). check reports which one the driver loads. setup_workspace.py sources
+# ros_workspace (when built) on top of ROS for check and build, so the workspace's install/setup.bash brings
+# realsense2_camera along. apt: what the step builds with (it checks them first). Only the udev rules need sudo
+# (README). The x86 Docker image keeps apt's driver (its kernel has the HID drivers)
+realsense:
+  root: ~/librealsense               # installed here: include/librealsense2/, lib/librealsense2.so,
+                                     # lib/cmake/realsense2/, bin/rs-enumerate-devices and the other tools
+  source: ~/librealsense_src         # the checkout (config/99-realsense-libusb.rules: the udev rules)
+  build: ~/librealsense_build        # can go once installed
+  repository: https://github.com/IntelRealSense/librealsense.git
+  tag: v2.59.2                       # the jetson_humble container's (checked there on this Jetson: images + IMU)
+  jobs: 4                            # compile jobs (librealsense and realsense-ros)
+  cmake_args: [-DCMAKE_BUILD_TYPE=Release, -DCMAKE_INSTALL_LIBDIR=lib, -DFORCE_RSUSB_BACKEND=ON, -DBUILD_WITH_CUDA=OFF,
+               -DBUILD_EXAMPLES=OFF, -DBUILD_GRAPHICAL_EXAMPLES=OFF, -DBUILD_TOOLS=ON, -DBUILD_UNIT_TESTS=OFF,
+               -DBUILD_PYTHON_BINDINGS=OFF, -DCHECK_FOR_UPDATES=OFF, "-DCMAKE_EXE_LINKER_FLAGS=-Wl,--disable-new-dtags"]
+  ros_repository: https://github.com/IntelRealSense/realsense-ros.git
+  ros_tag: 4.59.2                    # realsense-ros for librealsense 2.59.2
+  ros_workspace: ~/realsense_ws      # its colcon workspace (src/realsense-ros, install/)
+  ros_cmake_args: [-DCMAKE_BUILD_TYPE=Release, -DBUILD_TESTING=OFF, -DCMAKE_INSTALL_RPATH_USE_LINK_PATH=ON,
+                   "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--disable-new-dtags",
+                   "-DCMAKE_MODULE_LINKER_FLAGS=-Wl,--disable-new-dtags",
+                   "-DCMAKE_EXE_LINKER_FLAGS=-Wl,--disable-new-dtags"]
+  apt: [pkg-config, libusb-1.0-0-dev, libudev-dev, "ros-{distro}-diagnostic-updater"]
+  replaces: ros-{distro}-realsense2-camera   # the apt list's entry this step stands in for on a Jetson: check doesn't
+                                             # ask for it there
+
 # ceres (once): Ceres Solver 2.1 from source, into root. OpenVINS (ov_init) and VINS-Fusion use
 # ceres::LocalParameterization, which Ceres 2.2 removed, and 2.2 is Ubuntu 24.04's (libceres-dev; it may stay
 # installed, the build doesn't use it). git clone of tag into source, cmake configure in build with cmake_args, then
@@ -104,24 +146,35 @@ ceres:
 
 # onnxruntime (on the Jetson, once): ONNX Runtime with its CUDA and TensorRT providers, for LET-NET2 on the GPU
 # (holybro_vio.yaml letvins.let_device cuda | tensorrt). Microsoft publishes no C++ build of it for the Jetson (its
-# aarch64 archive is CPU only; the Jetson wheels are Python), so it is built from source: git clone of tag into source,
-# build.sh with build_args, then installed into root. let_vins is built against root (-DONNXRUNTIME_ROOTDIR) and finds
-# it there at run time (RPATH). Hours on an Orin, ~15 GB. The x86 Docker image has Microsoft's x64 release instead.
+# aarch64 archive is CPU only; the Jetson wheels are Python), so it is built from source against JetPack's CUDA, cuDNN
+# and TensorRT, which it only reads: git clone of tag into source, the patches applied, build.sh with build_args
+# (without ROS's environment), then installed into root. let_vins is built against root (-DONNXRUNTIME_ROOTDIR) and
+# finds it there at run time (RPATH). Hours on an Orin, ~15 GB. The x86 Docker image has Microsoft's x64 release
+# instead.
 onnxruntime:
   root: ~/onnxruntime                # installed here: include/onnxruntime/, lib/libonnxruntime.so + the providers
   source: ~/onnxruntime_src          # the checkout and its build folder (build/Linux/Release); can go once installed
   repository: https://github.com/microsoft/onnxruntime.git
-  tag: v1.29.1                       # the newest release (2026-09). CUDA 13 (JetPack 7.2's) needs 1.24.4 or newer:
-                                     # 1.22 doesn't build against it
+  tag: v1.29.1                       # CUDA 13 (JetPack 7.2's) needs 1.24.4 or newer (1.22 doesn't build against
+                                     # it); TensorRT 11 (JetPack 7.2.2's) needs code 1.29 has
   cmake: /usr/bin/cmake              # >= 3.28: Ubuntu 24.04's
-  # JetPack 7.2's CUDA in /usr/local/cuda, cuDNN and TensorRT in the system folders (aarch64-linux-gnu). Orin's GPU only
-  # (sm_87); no unit tests; no attention kernels (LLM-only, hours of compiling); warnings not fatal (CUDA 13's
-  # deprecations)
+  # applied to the checkout before the build (paths relative to this file; one in already is left). The CCCL patch:
+  # with CUDA 13.2 the host compile of contrib_ops/cuda/math/bias_softmax_impl.cu fails on a header of CUDA's own
+  # (cub/device/device_transform.cuh: "global qualification of class name is invalid"); ONNX Runtime has a workaround
+  # for that (corrected copies of the header in its build folder; CUDA's own stay as they are) but enables it for
+  # CUDA 13.3 only: the patch enables it from 13.2
+  patches: [ros2_ws/src/holybro_vio/patches/onnxruntime_cuda132_cccl.patch]
+  # JetPack 7.2's CUDA in /usr/local/cuda, cuDNN and TensorRT in the system folders (aarch64-linux-gnu; headers in
+  # /usr/include/aarch64-linux-gnu: TensorRT's provider also needs NvInferPlugin.h, libnvinfer-headers-plugin-dev; the
+  # step checks all of them first). Orin's GPU only (sm_87); no unit tests; flash attention off (LLM-only; 1.29 still
+  # compiles its sources, much of the hours); memory-efficient attention on: with it off 1.29.1 doesn't compile
+  # (core/providers/cuda/llm/attention.cc uses kCutlassSafeMaskFilterValue, defined only with it on; still so on main,
+  # 2026-12-17); warnings not fatal (CUDA 13's deprecations)
   build_args: [--config, Release, --build_shared_lib, --skip_tests, --parallel, "4", --compile_no_warning_as_error,
                --use_cuda, --cuda_home, /usr/local/cuda, --cudnn_home, /usr/lib/aarch64-linux-gnu,
                --use_tensorrt, --tensorrt_home, /usr/lib/aarch64-linux-gnu,
                --cmake_extra_defines, CMAKE_CUDA_ARCHITECTURES=87, onnxruntime_BUILD_UNIT_TESTS=OFF,
-               onnxruntime_USE_FLASH_ATTENTION=OFF, onnxruntime_USE_MEMORY_EFFICIENT_ATTENTION=OFF]
+               onnxruntime_USE_FLASH_ATTENTION=OFF, onnxruntime_USE_MEMORY_EFFICIENT_ATTENTION=ON]
 
 # agent (on the Jetson, once): PX4's uXRCE-DDS agent (MicroXRCEAgent), built outside the colcon workspace as PX4's
 # docs build it: its superbuild fetches and builds its own Fast-DDS 2.14 and Fast-CDR 2.2. In the workspace (colcon.pkg)

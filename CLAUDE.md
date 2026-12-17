@@ -17,7 +17,10 @@ sources build on Humble (the x86 Docker image) and Jazzy (the Jetson): keep both
 Written; nothing has run on the X650 or on a Jetson. jetson_jazzy (2026-12-17): built and replayed natively on the
 laptop's Jazzy (x86-64, Ubuntu 24.04: Ceres 2.1 from the ceres step, ORT 1.29.1's x64 CUDA 13 release, TensorRT 10.16
 + cuDNN from NVIDIA's pip wheels in a scratch venv), OpenVINS and LET-VINS on cpu/cuda/tensorrt FP32/FP16 on
-`hover_1`, and built on Humble in the vio_humble image (README "What has been checked"). Not committed yet. Earlier
+`hover_1`, and built on Humble in the vio_humble image (README "What has been checked"). Committed ddcf912 locally;
+2026-12-17 the user asked for jetson_humble's fixes here too (ORT CCCL patch + header pre-check + mem-eff attention
+ON + ROS env stripped, TensorRT 11.4 / let_trt_fp16 false, the `realsense` step), with nothing of JetPack's
+(kernel/modules, driver, CUDA, cuDNN, TensorRT, NVIDIA's OpenCV) changed by any step or README instruction. Earlier
 (jetson_x650): built and replayed in the laptop's vio_humble container (x86-64) with Ceres 2.1 and Ubuntu's 2.0. The
 Jetson is aarch64: the ONNX Runtime build from source (with TensorRT), JetPack 7.2's CUDA/cuDNN/TensorRT paths, arm64
 apt packages and librealsense on arm64 are unchecked. The Docker
@@ -65,8 +68,18 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
 ## Platform
 
 - **Jetson Orin NX** (16 or 8 GB; job counts for 16: README "The Jetson"): JetPack 7.2.2 = L4T r39.2, Ubuntu 24.04
-  arm64, CUDA 13.2 (SBSA-style), cuDNN 9, TensorRT 10.16; ROS 2 Jazzy native, no containers (CUDA 12.x containers fail
-  on JetPack 7; Humble has no 24.04 packages). Keep Ubuntu's OpenCV 4.6 (cv_bridge's), not NVIDIA's (`check` warns).
+  arm64, CUDA 13.2 (SBSA-style), cuDNN 9.20, TensorRT 11.4.1 (not 10.16; trtexec in /usr/bin, no --fp16: strongly
+  typed only); ROS 2 Jazzy native (the user's jetson_humble branch runs Humble in a container instead). Ubuntu's
+  OpenCV 4.6 (cv_bridge's); if `check` finds NVIDIA's libopencv-dev it warns and the README says stop (purging it
+  takes nvidia-jetpack, then autoremove offers CUDA/cuDNN/TensorRT: never advise that). The D435i driver is the
+  `realsense` step's (librealsense v2.59.2 RSUSB, no CUDA, `~/librealsense`; realsense-ros 4.59.2 in `~/realsense_ws`,
+  `-Drealsense2_DIR`, old-style RPATH via --disable-new-dtags: apt's ros-jazzy-librealsense2 2.59.1 has the same
+  soname and ROS's LD_LIBRARY_PATH beat a RUNPATH on the laptop; check's realsense_loads() ldds it): JP 7.2.2's
+  kernel has CONFIG_HID_SENSOR_HUB unset, so ROS's apt librealsense gets no
+  IMU (seen in the jetson_humble container on this Jetson). No kernel patch scripts / librealsense2-dkms. `ros_bash`
+  sources `~/realsense_ws/install/setup.bash` over ROS once built (check, build: the workspace chains it); on a
+  Jetson (/etc/nv_tegra_release) `check` skips `realsense.replaces` (ros-{distro}-realsense2-camera) and asks for
+  `realsense.apt`; elsewhere (x86 image) the apt driver stays.
   Ceres 2.1.0 from source (`ceres` step, `~/ceres`): 24.04's apt Ceres 2.2 removed `LocalParameterization`, which
   ov_init and VINS-Fusion use; DENSE_SCHUR only, so no SuiteSparse/LAPACK/CUDA; `build` passes `-DCeres_DIR` and
   `CMAKE_INSTALL_RPATH_USE_LINK_PATH` (libceres.so.3 vs apt's .so.4). Its network address to the laptop
@@ -102,10 +115,20 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
   `holybro_vio_common.live_run()` is shared by openvins/letvins.launch.py.
 - **ONNX Runtime** for the Jetson's GPU is built from source (`setup_workspace.py onnxruntime`, v1.29.1, sm_87, CUDA +
   TensorRT providers against JetPack's libraries, `--cudnn_home`/`--tensorrt_home` /usr/lib/aarch64-linux-gnu, apt
-  cmake 3.28): there's no aarch64 CUDA C++ release, and ORT < 1.24.4 doesn't build with CUDA 13.
+  cmake 3.28, ROS's env vars stripped like ceres/agent): there's no aarch64 CUDA C++ release, ORT < 1.24.4 doesn't
+  build with CUDA 13, and 1.29 has the TensorRT 11 code. From jetson_humble's x86 test builds (2026-12-17): the
+  TensorRT EP includes NvInferPlugin.h (libnvinfer-headers-plugin-dev; the step checks every header and library
+  first, `ORT_PREREQ_*`); 1.29.1 doesn't compile with onnxruntime_USE_MEMORY_EFFICIENT_ATTENTION=OFF
+  (kCutlassSafeMaskFilterValue in llm/attention.cc), so ON; with CUDA 13.2 bias_softmax_impl.cu's host compile fails
+  on CCCL's cub/device/device_transform.cuh (GCC 11 and 13: "global qualification of class name is invalid"), ORT's
+  own fix (header copies in build/.../cccl_cuda13_fix) is gated 13.3 <= CUDA < 13.4, and
+  `patches/onnxruntime_cuda132_cccl.patch` widens it to 13.2 (`onnxruntime.patches`, applied by the step, skipped
+  when in). That build with TensorRT 11.4: let_net_check cuda vs tensorrt FP32 on hover_1 as with TensorRT 10.16.
 - **TensorRT** (`letvins.let_device: tensorrt`, `let_trt_fp16`, `let_trt_cache`; `letvins_jetson_jazzy.patch`):
   ORT's TensorRT EP (V2 options: fp16, engine + timing cache in let_trt_cache) with the CUDA EP behind it; the engine
-  is built at the warm-up. Default stays `cuda` until the user has compared the two on a recorded run on the Jetson
+  is built at the warm-up. TensorRT 11 (the Jetson's): ORT ignores trt_fp16_enable with a warning (strongly typed
+  only), so `let_trt_fp16: false`; FP16 would need an FP16 ONNX model (not made). Default stays `cuda` until the user
+  has compared the two on a recorded run on the Jetson
   with `let_net_check` (maps from two providers on a bag) and two replays (README "TensorRT").
 - **Jazzy vs Humble**: `openvins_jazzy.patch` / the jazzy patch use `cv_bridge.hpp` via `__has_include` (Humble only has
   `.h`), `.hpp` for image_transport and tf2_geometry_msgs (both have it); the launches set
@@ -286,7 +309,7 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
 for f in ros2_ws/src/holybro_vio/scripts/*.py ros2_ws/src/holybro_vio/launch/*.py tools/*.py setup_workspace.py \
          ros2_ws/src/px4_offboard_tests/px4_offboard_tests/*.py ros2_ws/src/px4_offboard_tests/launch/*.py; do
   python3 -m py_compile $f; done
-./setup_workspace.py --config setup.yaml --dry-run sources sync check ceres onnxruntime agent build
+./setup_workspace.py --config setup.yaml --dry-run sources sync check realsense ceres onnxruntime agent build
 git -C ros2_ws/src/open_vins apply --check ../holybro_vio/patches/openvins_drone_live.patch   # on a clean submodule;
 # openvins_jazzy.patch on top of it
 git -C ros2_ws/src/LET-NET2 apply --check ../holybro_vio/patches/letvins_ros2.patch          # on a clean submodule;
