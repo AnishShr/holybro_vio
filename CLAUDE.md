@@ -1,19 +1,26 @@
 # CLAUDE.md
 
-Branch `jetson_x650` of holybro_vio: VIO and PX4 offboard tests on board the **Holybro X650 with the Pixhawk Jetson
-Baseboard** (Pixhawk 6X + Jetson Orin Nano, joined by the baseboard's Ethernet switch) and a front RealSense D435i.
+Branch `jetson_jazzy` of holybro_vio (from `jetson_x650` at 1cefeeb, 2026-12-17: the user's Jetson is an Orin NX on
+JetPack 7.2.2, no reflash, so ROS 2 Jazzy natively, no container): VIO and PX4 offboard tests on board the **Holybro
+X650 with the Pixhawk Jetson Baseboard** (Pixhawk 6X + Jetson Orin NX, joined by the baseboard's Ethernet switch) and
+a front RealSense D435i.
 The Jetson runs the camera driver, the VIO (OpenVINS on the CPU or LET-VINS with LET-NET2 on the GPU, `vio:=`), the
 VIO camera pose with a status line, the GT (always PX4's local position live), a GNSS on one topic (`gnss:=true`,
 recorded only), a bag of the poses and the GTs' sources (of the input too with `record:=all`), PX4's uXRCE-DDS agent
 and the offboard tests. `replay.launch.py` runs either estimator again on a recorded run, with the GT from the bag
-(PX4's or the mocap's, any topic of that type). User docs: `README.md` (the only one). The user (2026-12-10): this
-branch is for the X650 + Jetson Orin Nano only: no other drone or companion in its files.
+(PX4's or the mocap's, any topic of that type). User docs: `README.md` (the only one). The user (2026-12-10, for
+jetson_x650): the branch is for the X650 + its Jetson only: no other drone or companion in its files. The same
+sources build on Humble (the x86 Docker image) and Jazzy (the Jetson): keep both working.
 
-## Status (2026-12-15)
+## Status (2026-12-17)
 
-Written; nothing has run on the X650 or on a Jetson. Built and replayed in the laptop's vio_humble container (x86-64)
-with Ceres 2.1 and again with Ubuntu's 2.0 (README "What has been checked"). The Jetson is aarch64: the ONNX Runtime
-build from source, JetPack's CUDA/cuDNN paths, arm64 apt packages and librealsense on arm64 are unchecked. The Docker
+Written; nothing has run on the X650 or on a Jetson. jetson_jazzy (2026-12-17): built and replayed natively on the
+laptop's Jazzy (x86-64, Ubuntu 24.04: Ceres 2.1 from the ceres step, ORT 1.29.1's x64 CUDA 13 release, TensorRT 10.16
++ cuDNN from NVIDIA's pip wheels in a scratch venv), OpenVINS and LET-VINS on cpu/cuda/tensorrt FP32/FP16 on
+`hover_1`, and built on Humble in the vio_humble image (README "What has been checked"). Not committed yet. Earlier
+(jetson_x650): built and replayed in the laptop's vio_humble container (x86-64) with Ceres 2.1 and Ubuntu's 2.0. The
+Jetson is aarch64: the ONNX Runtime build from source (with TensorRT), JetPack 7.2's CUDA/cuDNN/TensorRT paths, arm64
+apt packages and librealsense on arm64 are unchecked. The Docker
 image (`docker/`) is x86-64 only; the user built it on another x86 computer and it works there (2026-12-14). The
 offboard tests in SITL on that computer (README "Offboard tests in SITL", pushed e420518): flown 2026-12-15, all
 but rate_manual as intended (README "What has been checked"); rate_manual rose out of the band open loop, so
@@ -57,9 +64,12 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
 
 ## Platform
 
-- **Jetson Orin Nano**: PX4's baseboard page says its Orin Nano is the 4 GB one (build jobs and swap: README "The
-  Jetson"). JetPack 6.2 = Ubuntu 22.04 arm64, CUDA 12.6, cuDNN 9; ROS 2 Humble native, no containers. Keep Ubuntu's
-  OpenCV 4.5 (cv_bridge's), not JetPack's 4.8 (`check` warns). Ceres 2.0 from apt. Its network address to the laptop
+- **Jetson Orin NX** (16 or 8 GB; job counts for 16: README "The Jetson"): JetPack 7.2.2 = L4T r39.2, Ubuntu 24.04
+  arm64, CUDA 13.2 (SBSA-style), cuDNN 9, TensorRT 10.16; ROS 2 Jazzy native, no containers (CUDA 12.x containers fail
+  on JetPack 7; Humble has no 24.04 packages). Keep Ubuntu's OpenCV 4.6 (cv_bridge's), not NVIDIA's (`check` warns).
+  Ceres 2.1.0 from source (`ceres` step, `~/ceres`): 24.04's apt Ceres 2.2 removed `LocalParameterization`, which
+  ov_init and VINS-Fusion use; DENSE_SCHUR only, so no SuiteSparse/LAPACK/CUDA; `build` passes `-DCeres_DIR` and
+  `CMAKE_INSTALL_RPATH_USE_LINK_PATH` (libceres.so.3 vs apt's .so.4). Its network address to the laptop
   isn't known yet: `companion.ssh` in setup.yaml and the address in `config/fastdds_laptop.xml` are `SET-ME` (sync and
   the mocap launch refuse until set).
 - **PX4**: Pixhawk 6X, PX4 v1.17.0 (the user: stick with it; v1.17's docs recommend Humble), px4_msgs release/1.17
@@ -82,19 +92,30 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
 
 - **LET-VINS**: submodule `ros2_ws/src/LET-NET2` (4713802) + `patches/letvins_ros2.patch` (the ROS 2 port from the
   laptop's vio_humble work, verbatim) + `patches/letvins_jetson.patch` (camera_models as an ament package,
-  `ONNXRUNTIME_ROOTDIR` + RPATH, `output_path ""` = no vio.csv, `publish_tf`/`publish_path`/`max_image_queue`
-  params, `subscribed:` log once warm); the model `models/letnet2_desc.onnx` is copied in by `sources` (setup.yaml
-  `files:`). `scripts/letvins_start.py` writes `<run>/letvins/` (vins.yaml, cam0/1.yaml) from the camera like
-  openvins_start.py (imports it), then execs let_vins_node. Template `config/letvins/vins_settings.yaml`: OpenCV YAML,
-  no colon in trailing comments; IMU noise = OpenVINS's x10 values x sqrt(200). `vio_pose.py --estimator
-  openvins|letvins --extrinsics`; LET-VINS's Odometry ("world") is republished in `global` (~90° yaw from
-  OpenVINS's). `holybro_vio_common.live_run()` is shared by openvins/letvins.launch.py.
-- **ONNX Runtime** for the Jetson's GPU is built from source (`setup_workspace.py onnxruntime`, v1.22.0, sm_87):
-  there's no aarch64 CUDA C++ release.
+  `ONNXRUNTIME_ROOTDIR` + RPATH, `output_path ""` = no vio.csv, `publish_tf`/`publish_path`/`max_image_queue` params,
+  `subscribed:` log once warm) + `patches/letvins_jetson_jazzy.patch` (Jazzy's cv_bridge.hpp, let_device tensorrt,
+  `let_net_check` executable, rosbag2_cpp depend); the model `models/letnet2_desc.onnx` is copied in by `sources`
+  (setup.yaml `files:`). `scripts/letvins_start.py` writes `<run>/letvins/` (vins.yaml, cam0/1.yaml) from the camera
+  like openvins_start.py (imports it), then execs let_vins_node. Template `config/letvins/vins_settings.yaml`: OpenCV
+  YAML, no colon in trailing comments; IMU noise = OpenVINS's x10 values x sqrt(200). `vio_pose.py --estimator
+  openvins|letvins --extrinsics`; LET-VINS's Odometry ("world") is republished in `global` (~90° yaw from OpenVINS's).
+  `holybro_vio_common.live_run()` is shared by openvins/letvins.launch.py.
+- **ONNX Runtime** for the Jetson's GPU is built from source (`setup_workspace.py onnxruntime`, v1.29.1, sm_87, CUDA +
+  TensorRT providers against JetPack's libraries, `--cudnn_home`/`--tensorrt_home` /usr/lib/aarch64-linux-gnu, apt
+  cmake 3.28): there's no aarch64 CUDA C++ release, and ORT < 1.24.4 doesn't build with CUDA 13.
+- **TensorRT** (`letvins.let_device: tensorrt`, `let_trt_fp16`, `let_trt_cache`; `letvins_jetson_jazzy.patch`):
+  ORT's TensorRT EP (V2 options: fp16, engine + timing cache in let_trt_cache) with the CUDA EP behind it; the engine
+  is built at the warm-up. Default stays `cuda` until the user has compared the two on a recorded run on the Jetson
+  with `let_net_check` (maps from two providers on a bag) and two replays (README "TensorRT").
+- **Jazzy vs Humble**: `openvins_jazzy.patch` / the jazzy patch use `cv_bridge.hpp` via `__has_include` (Humble only has
+  `.h`), `.hpp` for image_transport and tf2_geometry_msgs (both have it); the launches set
+  `ROS_AUTOMATIC_DISCOVERY_RANGE` and unset `ROS_LOCALHOST_ONLY` unless ROS_DISTRO is humble (`dds()`); `ros2 bag record
+  --topics` unless humble (Humble has no `--topics`). setup.yaml `ros:` maps distro → path (the one installed is used),
+  apt entries `ros-{distro}-...`.
 - **The uXRCE-DDS agent** (`third_party/Micro-XRCE-DDS-Agent` v2.4.3) is built **outside** colcon
   (`setup_workspace.py agent`, superbuild with its own Fast-DDS 2.14 / Fast-CDR 2.2): in the workspace its colcon.pkg
-  uses the system Fast-CDR, and Humble's is 1.0 (v2.4.3 needs 2). `px4_offboard_tests/launch/agent.launch.py` runs it
-  (`config/agent.yaml`).
+  uses the system Fast-CDR, and Humble's is 1.0 (v2.4.3 needs 2); kept outside on Jazzy too (same build on both).
+  `px4_offboard_tests/launch/agent.launch.py` runs it (`config/agent.yaml`).
 - **px4_offboard_tests**: hover_test, hover_and_move, teleop, twist_keys, rate_supervisor/control/hover_test/teleop/
   manual/keys, vel_to_rates (from `~/px4_ros_uxrce_dds_ws`, flown there in SITL), X650 configs with v1.17 topics and
   open-field heights; `hover_thrust: SET-ME` in the rate configs makes the rate tools refuse until the X650's is
@@ -167,19 +188,20 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
   by its type (GPSFix as is; NavSatFix: no heading; px4_msgs SensorGps: fix_type 2,3→0, 4→18, 5→20, 6→19, heading
   → track, stamp `timestamp` as px4_gt's). px4_msgs is not an exec_depend (colcon would need it built first: it
   sources exec_depends' package.sh); px4_offboard_tests builds it.
-- **Docker** (the user: a Dockerfile so the image can be built elsewhere): `docker/Dockerfile` +
-  `docker/compose.yaml` (README "Docker"), x86-64 + NVIDIA only. Machine-independent (the user, 2026-12-11): no
-  machine-specific compile in it (no nvcc; workspace built in the container, generic flags), no laptop references;
-  base `osrf/ros:humble-desktop` by its tag, not pinned (the user, 2026-12-11: a Jetson image would have another
-  base anyway; vio_humble's tested base was digest fb07245b...); pinned = vio_humble's tested versions: CUDA 12.8
-  libs + cuDNN 9.28.1.4-1 by apt version, ORT 1.22.0 x64 GPU at /opt/onnxruntime; ROS/Ubuntu apt packages float
-  (packages.ros.org keeps no old versions). No SuperVINS parts; the apt layer installs setup.yaml's
-  `apt:` list read from setup.yaml (context = the repo, `Dockerfile.dockerignore` sends only setup.yaml), so Ceres is
-  Ubuntu's 2.0 as on the Jetson. HOME /home/holybro (1777, volume `holybro_vio_home`) with `~/onnxruntime` ->
-  /opt/onnxruntime, so setup.yaml works unchanged and the onnxruntime step skips; the repo is mounted at
-  `~/holybro_vio`; Docker's bridge network (replays stay off the drone's domain); `--rm --user`; the host's
-  /etc/passwd and /etc/group mounted read only (the uid and the GPU devices' groups have names). Extra shells:
-  `docker exec --user` (exec ignores run's --user; a root shell makes git refuse the repository).
+- **Docker** (the user: a Dockerfile so the image can be built elsewhere): `docker/Dockerfile` + `docker/compose.yaml`
+  (README "Docker"), x86-64 + NVIDIA only. Machine-independent (the user, 2026-12-11): no machine-specific compile in it
+  (no nvcc; workspace built in the container, generic flags), no laptop references; base `osrf/ros:humble-desktop` by
+  its tag, not pinned (the user, 2026-12-11: a Jetson image would have another base anyway; vio_humble's tested base was
+  digest fb07245b...); pinned = vio_humble's tested versions: CUDA 12.8 libs + cuDNN 9.28.1.4-1 by apt version, ORT
+  1.22.0 x64 GPU at /opt/onnxruntime; ROS/Ubuntu apt packages float (packages.ros.org keeps no old versions). No
+  SuperVINS parts; the apt layer installs setup.yaml's `apt:` list read from setup.yaml (context = the repo,
+  `Dockerfile.dockerignore` sends only setup.yaml; `{distro}` = the base's ROS_DISTRO), and Ceres 2.1 comes from the
+  `ceres` step inside, as on the Jetson. The image stays Humble for jetson_jazzy (the user: keep it as it is). HOME
+  /home/holybro (1777, volume `holybro_vio_home`) with `~/onnxruntime` -> /opt/onnxruntime, so setup.yaml works
+  unchanged and the onnxruntime step skips; the repo is mounted at `~/holybro_vio`; Docker's bridge network (replays
+  stay off the drone's domain); `--rm --user`; the host's /etc/passwd and /etc/group mounted read only (the uid and the
+  GPU devices' groups have names). Extra shells: `docker exec --user` (exec ignores run's --user; a root shell makes git
+  refuse the repository).
 - **The pose window** (`scripts/pose_view.py`; the user asked for a live pose view, not rviz, and top view only, no
   z): the VIO camera path (and the GT's) seen from above, planar status line, matplotlib TkAgg, best-effort
   subscriptions. The user's rule: VIO and GT both start at zero position and zero heading and each evolves on its
@@ -195,17 +217,21 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
 ## Layout
 
 - `ros2_ws/src/holybro_vio/`: the ament_cmake package (launch/, config/, scripts/, patches/, models/).
-- `ros2_ws/src/open_vins`: **git submodule**, rpng/open_vins v2.7 (93adc24); only ov_core, ov_init, ov_msckf are
-  built.
+- `ros2_ws/src/open_vins`: **git submodule**, rpng/open_vins v2.7 (93adc24), + `openvins_drone_live.patch` and
+  `openvins_jazzy.patch`; only ov_core, ov_init, ov_msckf are built.
 - `ros2_ws/src/LET-NET2`, `ros2_ws/src/px4_msgs`, `third_party/Micro-XRCE-DDS-Agent`: git submodules (above).
 - `ros2_ws/src/px4_offboard_tests`: the offboard tests.
-- `setup.yaml` + `setup_workspace.py`: `sources | sync | check | onnxruntime | agent | build`, `--dry-run`.
+- `setup.yaml` + `setup_workspace.py`: `sources | sync | check | ceres | onnxruntime | agent | build`, `--dry-run`.
 - `tools/`: laptop-side, not part of the package (Jazzy): `mocap_laptop.launch.py` + `mocap_laptop.yaml` (the mocap
   client); `view_laptop.launch.py` + `view_laptop.yaml` (the live pose window); `plot_vio_gt.py <run> <out.png>`, the
   top view of the VIO and GT camera paths, legend GT / OpenVINS or LET-VINS (told by the IMU pose topic in the bag),
   and above it (the user asked for these): RMSE, max error (as anchored, GT at VIO stamp + offset), GT - VIO time
-  offset (speed correlation), the estimator's mean rate. Nothing else.
-- `docker/`: the x86 Humble image.
+  offset (speed correlation), the estimator's mean rate. Nothing else. `bag_for_humble.py --bag --out [--dry-run]`
+  (2026-12-17): Humble can't read Jazzy bags (metadata v9 → yaml-cpp bad conversion; its player can't parse Jazzy's
+  named QoS enums, even after Humble's reindex), so it copies the sqlite3 files with the QoS in Humble's numeric form
+  (topics table + a v5 metadata.yaml); Python sqlite3 + PyYAML only. Checked: a hover_1 re-recorded by Jazzy, converted,
+  replayed through both estimators in vio_humble.
+- `docker/`: the x86 Humble image (Humble also on jetson_jazzy).
 - `data/` (runs and bags) is not in git.
 
 ## Conventions
@@ -260,9 +286,11 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
 for f in ros2_ws/src/holybro_vio/scripts/*.py ros2_ws/src/holybro_vio/launch/*.py tools/*.py setup_workspace.py \
          ros2_ws/src/px4_offboard_tests/px4_offboard_tests/*.py ros2_ws/src/px4_offboard_tests/launch/*.py; do
   python3 -m py_compile $f; done
-./setup_workspace.py --config setup.yaml --dry-run sources sync check onnxruntime agent build
-git -C ros2_ws/src/open_vins apply --check ../holybro_vio/patches/openvins_drone_live.patch   # on a clean submodule
+./setup_workspace.py --config setup.yaml --dry-run sources sync check ceres onnxruntime agent build
+git -C ros2_ws/src/open_vins apply --check ../holybro_vio/patches/openvins_drone_live.patch   # on a clean submodule;
+# openvins_jazzy.patch on top of it
 git -C ros2_ws/src/LET-NET2 apply --check ../holybro_vio/patches/letvins_ros2.patch          # on a clean submodule;
-# letvins_jetson.patch applies on top of it (check on a copy with letvins_ros2.patch applied)
+# letvins_jetson.patch, then letvins_jetson_jazzy.patch, apply on top of it (check on a copy with the earlier ones
+# applied)
 docker build --check -f docker/Dockerfile . && docker compose -f docker/compose.yaml config --quiet
 ```

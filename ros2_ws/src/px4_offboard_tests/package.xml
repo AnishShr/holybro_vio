@@ -4,7 +4,7 @@
   <name>px4_offboard_tests</name>
   <version>0.1.0</version>
   <description>
-    PX4 Offboard tests over uXRCE-DDS for the Holybro X650 (branch jetson_x650, on its Jetson): the agent launch,
+    PX4 Offboard tests over uXRCE-DDS for the Holybro X650 (branch jetson_jazzy, on its Jetson): the agent launch,
     hover tests and cmd_vel teleop in PX4's position control, and body rates + thrust (rate hover test, rate teleop,
     manual rates, cmd_vel to rates). Copied from px4_offboard_tests in ~/px4_ros_uxrce_dds_ws (flown there in SITL),
     without the simulation, Nav2 and VIO-evaluation parts.

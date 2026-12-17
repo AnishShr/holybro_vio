@@ -1,13 +1,16 @@
-# holybro_vio: VIO and PX4 offboard tests on the Holybro X650 with a Jetson Orin Nano
+# holybro_vio: VIO and PX4 offboard tests on the Holybro X650 with a Jetson Orin NX (JetPack 7.2, ROS 2 Jazzy)
 
-Branch `jetson_x650`. Visual-inertial odometry on board the Holybro X650 development kit with the Pixhawk Jetson
-Baseboard: a Pixhawk 6X and a Jetson Orin Nano on one board, joined by an internal Ethernet switch. The front RealSense
-D435i is on the Jetson's USB 3; its two infrared images and its IMU are used. On the Jetson it runs:
+Branch `jetson_jazzy` (from `jetson_x650`, which is for JetPack 6 and Humble). Visual-inertial odometry on board the
+Holybro X650 development kit with the Pixhawk Jetson Baseboard: a Pixhawk 6X and a Jetson on one board, joined by an
+internal Ethernet switch. The Jetson here is an Orin NX on JetPack 7.2.2, with ROS 2 Jazzy installed natively (no
+container). The front RealSense D435i is on the Jetson's USB 3; its two infrared images and its IMU are used. On the
+Jetson it runs:
 
 - **VIO**: [OpenVINS](https://github.com/rpng/open_vins) v2.7 (MSCKF filter, KLT front end, CPU) or **LET-VINS**
-  ([LET-NET2](https://github.com/linyicheng1/LET-NET2)'s features on the GPU through ONNX Runtime, with VINS-Fusion's
-  back end), chosen with `vio:=openvins|letvins`. The camera pose, the status line, the bag, the GT (PX4's local
-  position live; in replays that or the mocap's), the GNSS and the replays are the same for both.
+  ([LET-NET2](https://github.com/linyicheng1/LET-NET2)'s features on the GPU through ONNX Runtime's CUDA or TensorRT
+  provider, with VINS-Fusion's back end), chosen with `vio:=openvins|letvins`. The camera pose, the status line,
+  the bag, the GT (PX4's local position live; in replays that or the mocap's), the GNSS and the replays are the same
+  for both.
 - **PX4 over uXRCE-DDS**: the agent, over the baseboard's Ethernet, and the offboard tests of `px4_offboard_tests`:
   hover, cmd_vel velocity teleop, and body rates + thrust. They fly outdoors on PX4's own GPS. The VIO rides along:
   it isn't fed to PX4.
@@ -15,16 +18,17 @@ D435i is on the Jetson's USB 3; its two infrared images and its IMU are used. On
 | | |
 |---|---|
 | Flight controller | Pixhawk 6X on the Pixhawk Jetson Baseboard, PX4 v1.17.0 |
-| Companion | Jetson Orin Nano (PX4's page for the baseboard says 4 GB; `free -h` tells), JetPack 6.2 |
-| OS / ROS | Ubuntu 22.04, ROS 2 Humble, native |
+| Companion | Jetson Orin NX (16 GB or 8 GB: `free -h` tells), JetPack 7.2.2 (L4T r39.2: CUDA 13.2, cuDNN 9, TensorRT 10.16) |
+| OS / ROS | Ubuntu 24.04, ROS 2 Jazzy, native |
 | Camera | Intel RealSense D435i, front: infra1 + infra2 640x360 at 15 Hz, IMU at ~200 Hz, IR projector off |
-| GPU | LET-NET2 through ONNX Runtime 1.22 with its CUDA provider, built on the Jetson for the Orin's GPU (sm_87) |
+| GPU | LET-NET2 through ONNX Runtime 1.29.1 with its CUDA and TensorRT providers, built on the Jetson for the Orin's GPU (sm_87) ("TensorRT") |
 | PX4 link | uXRCE-DDS over the baseboard's switch: Jetson 10.41.10.1, PX4 10.41.10.2, UDP 8888, ROS domain 10 |
 | Local position | PX4's EKF on the kit's GPS, outdoors |
 | Laptop | QGC, the keyboards of the teleop tests, the mocap client; copies of the runs, replays and plots |
 
-**Status (2026-12-10):** written; nothing has run on the X650 or on a Jetson yet. Built and replayed in the laptop's
-Humble container (x86): "What has been checked", "Not tested / open".
+**Status (2026-12-17):** written; nothing has run on the X650 or on a Jetson yet. Built and replayed natively on the
+laptop's Jazzy (x86, Ubuntu 24.04), including LET-NET2 on TensorRT, and built in the laptop's Humble container:
+"What has been checked", "Not tested / open".
 
 ## What runs
 
@@ -77,35 +81,40 @@ Humble container (x86): "What has been checked", "Not tested / open".
   - `config/view.rviz`: rviz view of the VIO poses and the GT (a replayed bag, or live)
   - `config/fastdds_laptop.xml`: the laptop's DDS profile ("DDS")
   - `scripts/`, `patches/`, `models/letnet2_desc.onnx` (LET-NET2's published weights as ONNX)
-- `ros2_ws/src/open_vins`: git submodule, rpng/open_vins v2.7 (93adc24), with `patches/openvins_drone_live.patch`.
+- `ros2_ws/src/open_vins`: git submodule, rpng/open_vins v2.7 (93adc24), with `patches/openvins_drone_live.patch` and
+  `patches/openvins_jazzy.patch` (Jazzy's header names).
 - `ros2_ws/src/LET-NET2`: git submodule, linyicheng1/LET-NET2 4713802, with `patches/letvins_ros2.patch` (the ROS 2
-  port) and `patches/letvins_jetson.patch` (camera_models as an ament package, the ONNX Runtime path + RPATH, no
-  result file, `publish_tf`/`publish_path`/`max_image_queue`).
+  port), `patches/letvins_jetson.patch` (camera_models as an ament package, the ONNX Runtime path + RPATH, no
+  result file, `publish_tf`/`publish_path`/`max_image_queue`) and `patches/letvins_jetson_jazzy.patch` (Jazzy's header
+  names, `let_device: tensorrt`, `let_net_check`).
 - `ros2_ws/src/px4_msgs`: git submodule, PX4/px4_msgs `release/1.17` (the firmware must be v1.17).
 - `ros2_ws/src/px4_offboard_tests`: the offboard tests with the X650's configs, their SITL copies (`*_sitl.yaml`,
   "Offboard tests in SITL") and `agent.launch.py`.
 - `third_party/Micro-XRCE-DDS-Agent`: git submodule, eProsima v2.4.3, built outside the workspace (the `agent` step).
-- `setup.yaml` + `setup_workspace.py`: the setup steps `sources | sync | check | onnxruntime | agent | build`, with
-  `--dry-run`.
+- `setup.yaml` + `setup_workspace.py`: the setup steps `sources | sync | check | ceres | onnxruntime | agent | build`,
+  with `--dry-run`.
 - `tools/`: on the laptop: the mocap client (`mocap_laptop.launch.py`), the live window (`view_laptop.launch.py`),
-  `plot_vio_gt.py`.
-- `docker/`: a Humble image to build and replay off the Jetson, on an x86 computer with an NVIDIA GPU ("Docker").
+  `plot_vio_gt.py`, `bag_for_humble.py` (a Jetson run's bag for the Humble Docker image).
+- `docker/`: a Humble image to build and replay off the Jetson, on an x86 computer with an NVIDIA GPU ("Docker"). The
+  same sources build on Humble and Jazzy.
 - `data/` (runs, bags) is not in git.
 
 ## The Jetson (once)
 
-1. **JetPack 6.2** (Ubuntu 22.04, CUDA 12.6, cuDNN 9), flashed with NVIDIA's SDK Manager or the baseboard's image
-   (Holybro's docs). Then `sudo apt install nvidia-jetpack` if CUDA isn't there (`/usr/local/cuda/bin/nvcc`).
-   Highest power mode: `sudo nvpmodel -q` shows it; JetPack 6.2 adds MAXN SUPER on the Orin Nano.
-2. **ROS 2 Humble** from apt (`ros-humble-ros-base`), as on any Ubuntu 22.04 arm64.
-3. **OpenCV**: keep Ubuntu's 4.5 (`libopencv-dev`), which `ros-humble-cv-bridge` is built against. If JetPack's
-   OpenCV 4.8 (`nvidia-opencv`) is installed too, `check` warns: let_vins would mix two OpenCVs. Remove it
+1. **JetPack 7.2.2** (L4T r39.2: Ubuntu 24.04, CUDA 13.2, cuDNN 9, TensorRT 10.16), as it is on the Jetson
+   (`cat /etc/nv_tegra_release` says R39). The ONNX Runtime build needs CUDA's compiler and the cuDNN and TensorRT
+   headers: `sudo apt install nvidia-jetpack` if `check` says one is missing (it looks for
+   `/usr/local/cuda/bin/nvcc`, `cudnn_version.h`, `NvInferVersion.h` and `NvOnnxParser.h`). Highest power mode:
+   `sudo nvpmodel -q` shows it, `sudo nvpmodel -m 0` sets MAXN.
+2. **ROS 2 Jazzy** from apt (`ros-jazzy-ros-base`), as on any Ubuntu 24.04 arm64. Jazzy, not Humble: Humble has no
+   packages for Ubuntu 24.04.
+3. **OpenCV**: keep Ubuntu's 4.6 (`libopencv-dev`), which `ros-jazzy-cv-bridge` is built against. If NVIDIA's
+   OpenCV (`nvidia-opencv`) is installed too, `check` warns: let_vins would mix two OpenCVs. Remove it
    (`sudo apt purge nvidia-opencv 'libopencv*' 'opencv-*'`), then
-   `sudo apt install libopencv-dev python3-opencv ros-humble-cv-bridge`.
-4. **Memory and swap.** PX4's page for the baseboard says it comes with the Orin Nano **4 GB** (or the Orin NX
-   16 GB): check with `free -h`. setup.yaml's job counts are for 8 GB. On 4 GB use `--parallel 1` in
-   `onnxruntime.build_args`, `agent.jobs` 2 and `colcon.jobs` 1, and 16 GB of swap. The ONNX Runtime build needs more
-   than 8 GB, so add swap before it (8 GB on the 8 GB module):
+   `sudo apt install libopencv-dev python3-opencv ros-jazzy-cv-bridge`.
+4. **Memory and swap**: `free -h` (the Orin NX has 16 GB or 8 GB). setup.yaml's job counts are for 16 GB
+   (`--parallel 4` in `onnxruntime.build_args`, `ceres.jobs` 4, `agent.jobs` 4, `colcon.jobs` 4). On 8 GB use
+   `--parallel 2`, `colcon.jobs` 3. Add swap before the ONNX Runtime build (8 GB; 16 GB on the 8 GB module):
    `sudo fallocate -l 8G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile`.
    A `Killed signal terminated program cc1plus` (or nvcc's) in a build is the memory: fewer jobs, more swap.
 5. **The laptop and the Jetson.** The laptop reaches the Jetson by ssh, over a network they share (the Jetson's
@@ -125,41 +134,48 @@ Humble container (x86): "What has been checked", "Not tested / open".
 6. **The repository and the build**, on the Jetson itself:
 
    ```bash
-   git clone -b jetson_x650 https://github.com/AnishShr/holybro_vio.git ~/holybro_vio && cd ~/holybro_vio
+   git clone -b jetson_jazzy https://github.com/AnishShr/holybro_vio.git ~/holybro_vio && cd ~/holybro_vio
    ./setup_workspace.py --config setup.yaml sources   # submodules, patches, the LET-NET2 model
-   ./setup_workspace.py --config setup.yaml check     # what is missing (prints the apt command), OpenCV, CUDA
+   ./setup_workspace.py --config setup.yaml check     # what is missing (prints the apt command), OpenCV, CUDA, TensorRT
    tmux new -s build                                  # the builds take hours
-   ./setup_workspace.py --config setup.yaml onnxruntime agent build
+   ./setup_workspace.py --config setup.yaml ceres onnxruntime agent build
    ```
 
    - **`sources`** initialises the submodules at their pinned commits, applies the patches and copies the LET-NET2
      model in. Expect `... patch(es) applied` the first time and `patched already` after that. If a patch has changed
      since a submodule was patched, `sources` stops and prints the command that resets the submodule; run it, then
      `sources` again, and `build` again (a patch change needs a rebuild).
-   - **`check`** installs nothing. It reports the apt packages that are missing (as one `sudo apt install ...` line),
-     the Python modules it can't import, the RealSense udev rules, OpenCV's version, CUDA and cuDNN, whether ONNX
-     Runtime and the agent are installed, and the memory, swap and cores. Install what it lists and run it again
-     until it passes.
-   - **`onnxruntime`** (once, hours, ~10 GB in `~/onnxruntime_src`) builds ONNX Runtime v1.22.0 with its CUDA
-     provider for the Orin's GPU (sm_87) into `~/onnxruntime`. There is no published C++ build of it for the Jetson.
-     It needs CMake 3.28 or newer: `pip3 install --user "cmake>=3.28,<4"`.
+   - **`check`** installs nothing. It reports the ROS 2 it uses (Jazzy here), the apt packages that are missing (as one
+     `sudo apt install ...` line), the Python modules it can't import, the RealSense udev rules, OpenCV's version,
+     CUDA, cuDNN and TensorRT, whether Ceres, ONNX Runtime and the agent are installed, and the memory, swap and
+     cores. Install what it lists and run it again until it passes.
+   - **`ceres`** (once, ~15 min) builds Ceres 2.1.0 into `~/ceres`, without CUDA, LAPACK or SuiteSparse (the
+     estimators solve with DENSE_SCHUR). Ubuntu 24.04's `libceres-dev` is 2.2, which removed `LocalParameterization`;
+     OpenVINS and VINS-Fusion use it. `build` finds it there (`-DCeres_DIR`), and the programs find
+     `libceres.so.3` by their RPATH (apt's 2.2 is `.so.4`, so the two never mix).
+   - **`onnxruntime`** (once, hours, ~10 GB in `~/onnxruntime_src`) builds ONNX Runtime v1.29.1 with its CUDA and
+     TensorRT providers for the Orin's GPU (sm_87) into `~/onnxruntime`, against JetPack's CUDA, cuDNN and TensorRT.
+     There is no published C++ build of it for the Jetson, and versions before 1.24.4 don't build with CUDA 13. It needs
+     CMake 3.28 or newer: Ubuntu 24.04's (`cmake` in `check`'s list).
    - **`agent`** (once, ~30 min) builds PX4's uXRCE-DDS agent with its own Fast-DDS into `~/microxrcedds_agent`. It
-     isn't built in the colcon workspace: there it would use Humble's Fast-CDR 1.0, and v2.4.3 needs 2.
-   - **`build`**: `colcon build --packages-up-to holybro_vio let_vins px4_offboard_tests` (and what they need), 3
-     jobs (`colcon.jobs`; 1-2 on the 4 GB module). **Done:** `Summary: 8 packages finished`, then
+     isn't built in the colcon workspace, so it brings the Fast-DDS and Fast-CDR v2.4.3 was released with, whatever
+     the ROS 2 has.
+   - **`build`**: `colcon build --packages-up-to holybro_vio let_vins px4_offboard_tests` (and what they need), 4
+     jobs (`colcon.jobs`; 3 on the 8 GB module). **Done:** `Summary: 8 packages finished`, then
      `[setup] built; in each terminal: source .../install/setup.bash`. Any other error: copy the first error message
      (scroll back in tmux) and stop there.
-   - Detach from tmux during the builds (Ctrl-b, then d) and come back with `tmux attach -t build`. `onnxruntime` and
-     `agent` skip once installed. Each step has `--dry-run`.
+   - Detach from tmux during the builds (Ctrl-b, then d) and come back with `tmux attach -t build`. `ceres`,
+     `onnxruntime` and `agent` skip once installed. Each step has `--dry-run`.
    - A rebuild is needed after changes to a submodule or a patch, and after a new file in the package (a new script,
      launch or config file) or a change to its `CMakeLists.txt`. Edits to existing launch, config and script files
      need none (`--symlink-install`).
    - Or prepare the sources on the laptop and copy them over: set `companion.ssh` in setup.yaml to `<user>@<jetson>`,
-     then `./setup_workspace.py --config setup.yaml sources sync` on the laptop and `check onnxruntime agent build` on
-     the Jetson. `sync` rsyncs the repository without `.git`, OpenVINS's data and docs and LET-NET2's unbuilt parts,
-     and leaves the Jetson's `build/`, `install/`, `log/` and `data/` alone; it overwrites edits made on the Jetson.
+     then `./setup_workspace.py --config setup.yaml sources sync` on the laptop and `check ceres onnxruntime agent
+     build` on the Jetson. `sync` rsyncs the repository without `.git`, OpenVINS's data and docs and LET-NET2's unbuilt
+     parts, and leaves the Jetson's `build/`, `install/`, `log/` and `data/` alone; it overwrites edits made on the
+     Jetson.
 
-7. **RealSense**: `ros-humble-realsense2-camera` (in `check`'s list) and the udev rules. Without the rules the driver
+7. **RealSense**: `ros-jazzy-realsense2-camera` (in `check`'s list) and the udev rules. Without the rules the driver
    starts but the IMU fails with `Permission denied`; `check` warns and says how to install them (the laptop's
    `/lib/udev/rules.d/60-librealsense2-udev-rules.rules` into `/etc/udev/rules.d/`, then
    `sudo udevadm control --reload-rules && sudo udevadm trigger`, and replug the camera). On the Jetson, apt's
@@ -297,7 +313,8 @@ ros2 launch holybro_vio realsense.launch.py
 
 ```bash
 source ~/holybro_vio/ros2_ws/install/setup.bash
-export ROS_DOMAIN_ID=10 ROS_LOCALHOST_ONLY=0     # the launch files' settings (dds in holybro_vio.yaml)
+unset ROS_LOCALHOST_ONLY                         # the launch files' settings (dds in holybro_vio.yaml, "DDS")
+export ROS_DOMAIN_ID=10 ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
 ros2 daemon stop                                 # a daemon started with other settings sees nothing
 ros2 topic hz /camera/imu                        # about 200; Ctrl-C after a few lines
 ros2 topic hz /camera/infra1/camera_info         # about 15: one per image; Ctrl-C
@@ -343,8 +360,8 @@ ros2 launch holybro_vio holybro_vio.launch.py vio:=letvins run:=bench_let_1
 - `letvins_start` waits for and reads the camera the same way, then `wrote .../bench_let_1/letvins (stereo, front
   end let, ...)` and `starting ...let_vins_node`.
 - let_vins_node loads LET-NET2 and runs it once before it subscribes; wait for `subscribed: IMU ..., images ...`. On
-  the laptop that first run took 37 s (CUDA compiling kernels for its GPU, which ONNX Runtime 1.22 has none for); the
-  Jetson's build is for its own GPU, so it should be shorter. `vio_pose` says "no pose yet" until then.
+  the laptop that first run took 0.3 s with ONNX Runtime 1.29.1 (37 s with 1.22 in the Docker image, CUDA compiling
+  kernels for its GPU); the Jetson's build is for its own GPU. `vio_pose` says "no pose yet" until then.
 - Then `[vio_pose] 15.0 Hz, ...` if LET-VINS keeps up: with `multiple_thread 0` (`config/letvins/vins_settings.yaml`)
   its front and back end run on every image of the 15 Hz camera, one after the other. `std -`: it publishes no
   covariance. Fewer Hz with LET-VINS's `images dropped` warnings: it doesn't keep up ("Load").
@@ -365,8 +382,9 @@ feature update. So its load here is **lower** than in motion; step 3 shows the r
 **If no pose ever comes:**
 - The start script still waiting for something means the camera topics aren't there (go back to step 1).
 - The start script stopping with a message: send me that message (Ctrl-b, then [ scrolls back in tmux).
-- LET-VINS without `subscribed:`: it is still loading or warming up LET-NET2, or ONNX Runtime failed (its error is in
-  the log; `let_device: cpu` in `holybro_vio.yaml` tells whether the CUDA provider is the cause).
+- LET-VINS without `subscribed:`: it is still loading or warming up LET-NET2 (with `let_device: tensorrt` the first
+  start builds TensorRT's engine: "TensorRT"), or ONNX Runtime failed (its error is in the log; `let_device: cpu` in
+  `holybro_vio.yaml` tells whether the GPU provider is the cause).
 - The estimator running but no pose: the drone must be completely still for ~2 s. Even a hand resting on it can be
   too much.
 
@@ -650,12 +668,16 @@ the direction the camera looked in (forward), y its left.
 
 ### DDS
 
-Every process the launches start gets `ROS_DOMAIN_ID` 10 (PX4's `UXRCE_DDS_DOM_ID`) and `ROS_LOCALHOST_ONLY` 0 (`dds`
-in `holybro_vio.yaml`: `localhost_only: false`, so the laptop can see the topics and send the mocap). To look at the
-topics from another shell on the Jetson:
+Every process the launches start gets `ROS_DOMAIN_ID` 10 (PX4's `UXRCE_DDS_DOM_ID`) and DDS discovery beyond the
+Jetson (`dds` in `holybro_vio.yaml`: `localhost_only: false`, so the laptop can see the topics and send the mocap). On
+Jazzy that is `ROS_AUTOMATIC_DISCOVERY_RANGE` SUBNET, with `ROS_LOCALHOST_ONLY` unset (deprecated in Jazzy, and it
+would override the range); on Humble (the Docker image) `ROS_LOCALHOST_ONLY` 0. Each launch prints the line for
+another shell. On the Jetson:
 
 ```bash
-export ROS_DOMAIN_ID=10 ROS_LOCALHOST_ONLY=0; ros2 daemon stop   # 1 if you set localhost_only: true
+unset ROS_LOCALHOST_ONLY
+export ROS_DOMAIN_ID=10 ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET   # LOCALHOST if you set localhost_only: true
+ros2 daemon stop
 ros2 topic echo /holybro_vio/camera_pose --once
 ```
 
@@ -681,9 +703,9 @@ QGC, and DDS sends a topic over it only when something there subscribes to it.
 - Not `ROS_STATIC_PEERS=<jetson>`: it announces the laptop to the Jetson's first 4 DDS processes only, and the Jetson
   runs more (the agent, the camera, the VIO, `vio_pose`, `gt_pose`, the recorder, the tests). The profile announces
   to the first 30.
-- Jazzy says `ROS_LOCALHOST_ONLY is deprecated` when that variable is set at all: leave it out on the laptop. The
-  Jetson may print `sequence size exceeds remaining buffer` once when it first meets a Jazzy laptop process: harmless
-  (Humble and Jazzy describe their DDS participants differently; no topic data is lost).
+- Jazzy says `ROS_LOCALHOST_ONLY is deprecated` when that variable is set at all: leave it out on the laptop and the
+  Jetson. A Humble process (the Docker image) may print `sequence size exceeds remaining buffer` once when it first
+  meets a Jazzy one: harmless (Humble and Jazzy describe their DDS participants differently; no topic data is lost).
 
 ## Ground truth: PX4's local position
 
@@ -808,9 +830,10 @@ ros2 topic echo /vrpn_mocap/holybro_x650/pose --once  # frame_id world, the rigi
 
 - The raw topic at 0 Hz: the client gets nothing from the mocap PC (the server and port, the rigid body tracked and
   streamed in Motive). The raw topic fine but `/vrpn_mocap/...` at 0 Hz: the throttle isn't running.
-- **On the Jetson**, before the launch: `export ROS_DOMAIN_ID=10 ROS_LOCALHOST_ONLY=0; ros2 daemon stop; ros2 topic
-  hz /vrpn_mocap/holybro_x650/pose` shows ~50-60 Hz (if nothing, again after ~5 s; if still nothing: "DDS"). The run's
-  bag records what arrives: check after the run with `ros2 bag info` (the mocap topic's message count).
+- **On the Jetson**, before the launch: `unset ROS_LOCALHOST_ONLY; export ROS_DOMAIN_ID=10
+  ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET; ros2 daemon stop; ros2 topic hz /vrpn_mocap/holybro_x650/pose` shows ~50-60 Hz
+  (if nothing, again after ~5 s; if still nothing: "DDS"). The run's bag records what arrives: check after the run with
+  `ros2 bag info` (the mocap topic's message count).
 
 **Clocks:** the GT's stamps are the laptop's clock (vrpn_mocap stamps when it receives a pose, unless
 `use_vrpn_timestamps`), the VIO's the Jetson's. An offset doesn't change the anchoring (the drone is still then) or
@@ -901,14 +924,14 @@ GPS. `scripts/gnss_fix.py` reads it and publishes `/holybro_vio/gnss_fix`, one m
 on the Jackal's UM982). Settings: `um982` in `holybro_vio.yaml` (and `gnss: frame_id`, `period`). Written 2026-12-10,
 not run yet.
 
-**Once, on the Jetson:** `ros-humble-gps-msgs` and `python3-serial` are in `check`'s list. With the UM982 plugged in,
+**Once, on the Jetson:** `ros-jazzy-gps-msgs` and `python3-serial` are in `check`'s list. With the UM982 plugged in,
 `ls -l /dev/serial/by-id/` names it (`-> ../../ttyUSB0` or `ttyACM0`).
 
 - Put that `/dev/serial/by-id/...` path in `um982: port` (the launch refuses to start until it exists): ttyUSB numbers
   follow the plugging order. The node also refuses a port another process has open, and writes nothing to its port
   (commands, RTCM) before the receiver's own sentences have come from it.
 - `baud`: the rate of the UM982 port behind its USB (115200 on the Jackal).
-- The device appears and vanishes again (`sudo dmesg | tail` shows `ch341` and `brltty`): Ubuntu 22.04's braille
+- The device appears and vanishes again (`sudo dmesg | tail` shows `ch341` and `brltty`): Ubuntu's braille
   daemon has taken it. `sudo apt remove brltty`, then plug it in again.
 - `Permission denied`: `sudo usermod -aG dialout $USER`, then log in again.
 
@@ -967,7 +990,7 @@ UNIHEADINGA log's GPS time of week minus its leap seconds = GGA's UTC time).
 
 ## Replay and view a run (laptop)
 
-Copy the run back first (step 4). The bags are plain ROS 2 bags (Humble, sqlite3), which the laptop's ROS 2 (Jazzy)
+Copy the run back first (step 4). The bags are plain ROS 2 bags (Jazzy, sqlite3), which the laptop's ROS 2 (Jazzy)
 plays as they are; nothing needs to be built there.
 
 **In rviz**, two terminals, both **without** the drone's environment (`ROS_DOMAIN_ID` 10, the laptop profile): with
@@ -1047,7 +1070,8 @@ A run recorded with `record:=all` holds everything the VIO used: the images, the
 - to tell whether the load is the problem: at `rate:=0.5` the estimator gets twice the time per image.
 
 It runs where the workspace is built: on the Jetson (the run in `~/holybro_vio/data/` there), or on an x86 computer
-in the Docker image ("Docker"). **Stop the camera driver first:** the bag plays the camera's topics, and
+in the Docker image ("Docker"). The Jetson records Jazzy bags, which the image's Humble plays only after
+`tools/bag_for_humble.py` ("Docker"). **Stop the camera driver first:** the bag plays the camera's topics, and
 `replay_play.py` refuses to start if something else already publishes them.
 
 ```bash
@@ -1076,9 +1100,9 @@ ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/hover_1 ground_
   else. The launch refuses a topic the bag doesn't have, or of another type, and lists the bag's topics of the right
   type.
 - The player publishes it as `/holybro_vio/replay/gt_source` (`replay: gt_play_topic`), not under its recorded name:
-  a replay on the Jetson while PX4's agent (or a mocap client) runs gets only the bag's GT. Humble's player says so
-  with `[WARN] ... [rcl]: Found remap rule '...:=/holybro_vio/replay/gt_source'. This syntax is deprecated`: harmless,
-  the remap works.
+  a replay on the Jetson while PX4's agent (or a mocap client) runs gets only the bag's GT. The player may say so
+  with `[WARN] ... [rcl]: Found remap rule '...:=/holybro_vio/replay/gt_source'. This syntax is deprecated` (Humble's
+  does): harmless, the remap works.
 - A bag without a GT (e.g. `hover_1`): `ground_truth:=none`.
 
 **The window** (`pose_view.py`, `view:=true`, the default) draws the VIO camera path as it is estimated, seen from
@@ -1116,16 +1140,19 @@ has been checked"); it tests the software, not the X650's settings.
 ## Docker: the same setup on an x86 computer
 
 `docker/` builds a ROS 2 Humble image for an x86 computer with an NVIDIA GPU (and the NVIDIA Container Toolkit), to
-build the repository and replay runs off the Jetson. It holds only the dependencies: every apt package of
-setup.yaml (read from setup.yaml itself), the CUDA 12.8 runtime with cuDNN 9, and ONNX Runtime 1.22.0's x64 GPU
-release, which `~/onnxruntime` points to. The repository is mounted at `~/holybro_vio` as on the Jetson, so
-setup.yaml and holybro_vio.yaml work unchanged. Ceres is Ubuntu's 2.0, as on the Jetson.
+build the repository and replay runs off the Jetson. It stays on Humble while the Jetson runs Jazzy: the same sources
+build on both, and the Jetson's runs replay here after `tools/bag_for_humble.py` (below). It holds only the
+dependencies: every apt package of setup.yaml (read from setup.yaml itself, `{distro}` = humble), the CUDA 12.8 runtime
+with cuDNN 9, and ONNX Runtime 1.22.0's x64 GPU release, which `~/onnxruntime` points to. The repository is mounted at
+`~/holybro_vio` as on the Jetson, so setup.yaml and holybro_vio.yaml work unchanged. Ceres 2.1 is built inside by the
+`ceres` step, as on the Jetson, into the volume (`~/ceres`). The image has no TensorRT: `let_device` `cuda` or `cpu`
+here.
 
 Nothing in it depends on the computer it is built or run on, as long as that is x86-64 with an NVIDIA GPU:
 - No CUDA is compiled (no nvcc). LET-NET2 runs on ONNX Runtime's prebuilt kernels; for GPUs newer than that
   release (Blackwell) the driver compiles them at the first run (~40 s), and keeps them in `holybro_vio_home`.
-- The workspace and the agent are compiled in the container, on the computer that runs it, with generic flags (no
-  `-march=native`).
+- Ceres, the workspace and the agent are compiled in the container, on the computer that runs it, with generic flags
+  (no `-march=native`).
 - Fixed versions: CUDA 12.8, cuDNN 9.28.1.4, ONNX Runtime 1.22.0: those the branch was built and replayed with
   ("What has been checked"). The base image (`osrf/ros:humble-desktop`, by its tag) and the apt packages (Ubuntu's,
   ROS's) are the newest at build time: ROS's repository keeps no older ones. Docker reuses a base image it already
@@ -1136,11 +1163,21 @@ Nothing in it depends on the computer it is built or run on, as long as that is 
 cd ~/holybro_vio
 docker compose -f docker/compose.yaml build        # once
 docker compose -f docker/compose.yaml run --rm --user "$(id -u):$(id -g)" --name holybro_vio holybro_vio
-# inside, once: the submodules, the agent, the workspace (onnxruntime has nothing to do in the image)
-./setup_workspace.py --config setup.yaml sources check onnxruntime agent build
+# inside, once: the submodules, Ceres, the agent, the workspace (onnxruntime has nothing to do in the image)
+./setup_workspace.py --config setup.yaml sources check ceres onnxruntime agent build
 source ros2_ws/install/setup.bash
-ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1 vio:=letvins  # a run copied into data/
+# a run copied into data/ from the Jetson (Jazzy): a copy of its bag that Humble plays, then the replay
+tools/bag_for_humble.py --bag ~/holybro_vio/data/flight_1/bag --out ~/holybro_vio/data/flight_1_humble/bag
+ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1_humble vio:=letvins
 ```
+
+- **Jetson runs need `tools/bag_for_humble.py` here.** The Jetson's Jazzy writes bags (metadata version 9) that
+  Humble's rosbag2 refuses (`yaml-cpp: ... bad conversion`): its player can't parse the QoS profiles Jazzy records
+  (`reliability: reliable` where Humble expects a number). The tool writes a copy with the same messages, the QoS in
+  Humble's form and a version 5 `metadata.yaml`, and leaves the original as it is (Python only, runs on the laptop
+  too; `--dry-run`). It takes the space of the bag again (a `record:=all` minute ~0.5 GB): delete the copy after the
+  replays. Bags recorded by Humble (`hover_1`, the jetson_x650 runs) play as they are. The laptop's Jazzy plays
+  Jetson runs as they are.
 
 - `--rm`: the container goes when its shell exits. `--user`: the files it writes into the repository are yours.
 - The host's `/etc/passwd` and `/etc/group` are mounted read only, so your uid has its name in the container
@@ -1149,17 +1186,17 @@ ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1 vio:=l
   `exec`) the shell is root: git then refuses the repository (`detected dubious ownership`) and what it writes
   belongs to root. The same message as your own user means the repository belongs to another uid (copied from
   another computer): `sudo chown -R $(id -u):$(id -g) ~/holybro_vio` on the host.
-- The workspace's build and the runs stay in the repository (`ros2_ws/`, `data/`); the agent's build, the logs and
-  CUDA's kernel cache in the volume `holybro_vio_home` (`docker volume rm holybro_vio_home` to start over).
+- The workspace's build and the runs stay in the repository (`ros2_ws/`, `data/`); Ceres, the agent's build, the logs
+  and CUDA's kernel cache in the volume `holybro_vio_home` (`docker volume rm holybro_vio_home` to start over).
 - Docker's own network: a replay's topics stay in the container and don't reach the drone. SITL forwards only PX4's
   uXRCE-DDS port into it ("Offboard tests in SITL").
 - The replay's window (`pose_view.py`) and rviz2 open on the host's screen through `/tmp/.X11-unix`. As your own user
   (`--user`) the X server lets them in; in a root shell they fail with `couldn't connect to display`. If a shell
   with your uid still can't open one, run `xhost +si:localuser:$USER` on the host. `$DISPLAY` in the container is
   the host's when `run` started it: start the container from a terminal on that desktop, not over ssh.
-- `check` says `CUDA NOT found`, `cuDNN headers NOT found` and warns about the RealSense udev rules: expected here.
-  The image has CUDA's and cuDNN's runtime libraries, which ONNX Runtime needs; nvcc and the headers are only for
-  building ONNX Runtime (the onnxruntime step), which the image doesn't need.
+- `check` says `CUDA NOT found, cuDNN NOT found, TensorRT NOT found` and warns about the RealSense udev rules:
+  expected here. The image has CUDA's and cuDNN's runtime libraries, which ONNX Runtime needs; nvcc and the headers
+  are only for building ONNX Runtime (the onnxruntime step), which the image doesn't need.
 - x86 only. On the Jetson everything runs natively.
 
 ## Offboard tests in SITL (x86, the Docker image)
@@ -1342,6 +1379,50 @@ the back end is the slow part.
 Try settings on a recorded run first ("Replay a run through the VIO"), and check with the run's bag: the delay of each
 pose (when the bag received it minus its stamp) and the gaps between poses.
 
+## TensorRT: LET-NET2 on `let_device: tensorrt`
+
+`letvins.let_device` in `holybro_vio.yaml` picks how ONNX Runtime runs LET-NET2:
+- `cuda` (the default): ONNX Runtime's CUDA kernels.
+- `tensorrt`: ONNX Runtime hands the model to TensorRT (JetPack's), which builds an engine for this GPU; the CUDA
+  provider stays behind it for any part TensorRT doesn't take. `let_trt_fp16: true` lets TensorRT run layers in FP16.
+- `cpu`: no GPU, to tell whether the GPU is the problem.
+
+TensorRT builds the engine at LET-NET2's first run (the warm-up, before `subscribed:`) and keeps it in
+`let_trt_cache` (`~/.cache/holybro_vio/tensorrt`, made if missing); later starts load it from there. The first start
+prints `[TensorRT EP] Could not read timing cache ... A new timing cache will be generated`: expected. On the laptop
+the build took 3.2 s and a start from the cache 13 ms; on the Orin the build will be slower (not measured yet). An
+engine is for one TensorRT version and one GPU: delete the folder after a JetPack update.
+
+**Check it on the Jetson before you fly it**, on a run recorded with `record:=all`:
+
+1. LET-NET2's maps from both providers on every image of the run, and the time of each:
+
+   ```bash
+   ros2 run let_vins let_net_check --model ~/holybro_vio/ros2_ws/src/LET-NET2/weight/letnet2_desc.onnx \
+     --bag ~/holybro_vio/data/<run>/bag --topic /camera/infra1/image_rect_raw --frames 0 \
+     --a cuda --b tensorrt --trt-fp16 true --trt-cache ~/.cache/holybro_vio/tensorrt
+   ```
+
+   It prints the time per image for each, and how many 8-bit levels the two maps differ by: the mean, the maximum and
+   the share of values off by more than one level. It also leaves the engine in the cache, so the VIO's first start
+   loads it.
+2. The run replayed through LET-VINS twice ("Replay a run through the VIO"): with `let_device: cuda`, then
+   `tensorrt` (a copy of `holybro_vio.yaml`, `config:=`). Compare `poses` Hz and `delay` in the status lines, and the
+   paths: with a GT, `tools/plot_vio_gt.py` on both bags.
+
+On the laptop (2026-12-17, RTX 5060 Laptop, ONNX Runtime 1.29.1, TensorRT 10.16; `hover_1`, 1786 images):
+
+| `--a` vs `--b` | ms per image | map difference: mean | max | values off by > 1 level |
+|---|---|---|---|---|
+| cpu vs cuda | 2.21 vs 1.31 | 0.035 | 1 | 0 |
+| cuda vs tensorrt FP32 | 1.25 vs 0.79 | 0.053 | 3 | 0.006 % |
+| cuda vs tensorrt FP16 | 1.25 vs 0.73 | 0.123 | 4 | 0.016 % |
+
+On the Orin the result should be of the same order: a mean well under one level and almost no value off by more than
+one. The replays: the same Hz and delay, and paths that differ no more than two replays with one setting do. On the
+laptop two FP16 replays of `hover_1` differed by 0.09 m RMS and CUDA vs FP16 by 0.03-0.10 m ("What has been
+checked"). Then set `let_device: tensorrt` for flights.
+
 ## Settings worth knowing
 
 **Both estimators**
@@ -1380,7 +1461,7 @@ pose (when the bag received it minus its stamp) and the gaps between poses.
 
 **LET-VINS** (`letvins:` in `holybro_vio.yaml`, `config/letvins/vins_settings.yaml`)
 - `front_end: let` (KLT on LET-NET2's feature maps) or `klt` (VINS-Fusion's KLT on the images: a plain VINS-Fusion
-  with the same back end, for comparison); `let_device: cuda` or `cpu`; `max_image_queue`.
+  with the same back end, for comparison); `let_device: cuda`, `tensorrt` ("TensorRT") or `cpu`; `max_image_queue`.
 - `multiple_thread: 0` (`vins_settings.yaml`): the back end solves every image, in the image thread right after the
   front end, so poses come at the camera's 15 Hz if both fit in one frame time (~66 ms); otherwise images queue and
   the oldest are dropped (`max_image_queue`). `1` (VINS-Fusion's default): the back end in its own thread on every
@@ -1407,16 +1488,62 @@ Edits to `launch/` and `config/` need no rebuild (`--symlink-install`).
    zero-velocity updates instead, which add none. So stock OpenVINS publishes nothing until the drone first moves.
    With the change the poses come on the ground, so you can see that the VIO is up before arming.
 
+**`patches/openvins_jazzy.patch`** (applied after it): Jazzy's header names. `cv_bridge/cv_bridge.hpp` (Jazzy has
+only that, Humble only `.h`: chosen with `__has_include`), `image_transport/image_transport.hpp` and
+`tf2_geometry_msgs/tf2_geometry_msgs.hpp` (Humble has both names). No change in behaviour.
+
 **`patches/letvins_ros2.patch`** is the ROS 2 port of LET-NET2's VINS-Fusion with ONNX Runtime (from the laptop's
 vio_humble work, unchanged). **`patches/letvins_jetson.patch`** on top of it: camera_models as an ament package, the
 ONNX Runtime path (`ONNXRUNTIME_ROOTDIR`) + RPATH, no result file, and the parameters `publish_tf`, `publish_path`
 and `max_image_queue`; it also prints `subscribed: ...` once LET-NET2 is warm and the subscriptions are up.
+**`patches/letvins_jetson_jazzy.patch`** on top of both: the same cv_bridge include for Jazzy and Humble;
+`let_device: tensorrt` (ONNX Runtime's TensorRT provider with FP16 and the engine cache, `let_trt_fp16` and
+`let_trt_cache` in `vins.yaml`, which `letvins_start.py` writes; `let_image_node`'s `trt_fp16` and `trt_cache`
+parameters); and `let_net_check`, which compares LET-NET2's maps from two providers on a bag ("TensorRT").
 
 ## What has been checked
 
-In the laptop's Humble container (vio_humble image: x86, an RTX GPU, Ubuntu's OpenCV 4.5, Ceres 2.1, ONNX Runtime
-1.22.0's x86 GPU release), 2026-12-10, on a copy of the repository. This checks the code, the patches and the build
-on x86-64; the Jetson is aarch64 (ARM), and its own parts are untested ("Not tested / open"):
+**jetson_jazzy, 2026-12-17**, natively on the laptop's ROS 2 Jazzy (x86-64, Ubuntu 24.04, an RTX 5060 Laptop GPU,
+driver 595, CUDA 13.2), on copies of the repository. This checks the Jazzy port, Ceres from source and the TensorRT
+code on x86-64; the Jetson's own parts (aarch64, JetPack 7.2's libraries, the ONNX Runtime build from source) are
+untested ("Not tested / open").
+- `sources` on a fresh clone: all five patches apply on clean checkouts (OpenVINS 2, LET-NET2 3). `check` reports
+  Jazzy, Ubuntu's OpenCV 4.6.0+dfsg, CUDA 13.2, and that cuDNN and TensorRT headers aren't there (none on the laptop).
+- `ceres`: Ceres 2.1.0 builds and installs (52 s with 16 jobs; Eigen 3.4, glog 0.6, no LAPACK/SuiteSparse/CUDA).
+- `agent` and `build` on the fresh clone: the agent builds; all 8 packages build (8 min 43 s with 12 jobs) against
+  Microsoft's x64 ONNX Runtime 1.29.1 release for CUDA 13 (`onnxruntime.root` pointed at it: the same version the
+  Jetson builds from source, with the same providers). The programs find `libceres.so.3` and `libonnxruntime.so.1`
+  by their RPATH, without `LD_LIBRARY_PATH`.
+- Replays of `hover_1` (a Humble bag: Jazzy plays it as it is) at 1x. TensorRT 10.16.1 and cuDNN 9 came from
+  NVIDIA's pip wheels (the laptop has no apt TensorRT), put on `LD_LIBRARY_PATH` for these runs:
+
+  | | poses | path | final position | LET-NET2 warm-up: first run, then |
+  |---|---|---|---|---|
+  | `vio:=openvins` | 15.0 Hz | 14.1 m | (-0.19, 0.04, -0.06) m | |
+  | `vio:=letvins`, `let_device: cpu` | 15.0 Hz | 14.4 m | (0.07, -0.43, -0.07) m | 5 ms, 4.3 ms |
+  | `let_device: cuda` | 15.0 Hz | 14.5 m | (0.11, -0.42, -0.03) m | 309 ms, 1.4 ms |
+  | `let_device: tensorrt`, FP32 | 15.0 Hz | 13.7 m | (0.08, -0.32, 0.01) m | 3145 ms (engine built), 0.8 ms |
+  | `let_device: tensorrt`, FP16 | 15.0 Hz | 13.5 m | (0.07, -0.41, -0.06) m | 3213 ms (engine built), 0.8 ms |
+  | the same again (engine from the cache) | 15.0 Hz | 14.1 m | (0.02, -0.44, -0.07) m | 13 ms, 0.8 ms |
+
+  Camera paths compared pose by pose (by stamp, no alignment): cuda vs cpu 0.035 m RMS, cuda vs FP32 0.10 m, cuda vs
+  FP16 0.03 and 0.10 m, the two FP16 replays 0.09 m. The providers differ no more than two replays with one setting
+  do: when the estimator initialises varies by a few images from replay to replay. `let_net_check` on the 1786
+  infra1 images: the table in "TensorRT".
+- The DDS settings on Jazzy: the launches set `ROS_AUTOMATIC_DISCOVERY_RANGE` and unset `ROS_LOCALHOST_ONLY`;
+  `ros2 bag record --topics` without the deprecation warning. Recorded bags: version 9, sqlite3.
+- Humble, in the vio_humble image, on the same patched sources: `check ceres build` pass (Ceres 2.1.0 built in it,
+  all 8 packages in 8 min 11 s, `let_net_check` too), and the `hover_1` replays: OpenVINS 15.0 Hz, 14.1 m;
+  LET-VINS (`cuda`, ONNX Runtime 1.22.0) 15.0 Hz, 14.4 m, 0.005 m RMS from the Jazzy `cuda` replay. Humble refuses
+  the Jazzy bags (`yaml-cpp: ... bad conversion`; after Humble's own `ros2 bag reindex` it reads them, but its player
+  still can't parse their QoS), hence `tools/bag_for_humble.py`. Checked on `hover_1` recorded again by Jazzy's
+  `ros2 bag record` while played (all 9 topics, 33280 messages), converted, then replayed in the image: OpenVINS
+  15.0 Hz, 14.1 m, final (-0.19, 0.05, -0.05) m as from the original bag; LET-VINS 15.0 Hz, 14.5 m.
+- `let_net.cpp` (with the TensorRT code) also compiles against ONNX Runtime 1.22.0's headers (the Docker image's).
+
+**jetson_x650, 2026-12-10:** in the laptop's Humble container (vio_humble image: x86, an RTX GPU, Ubuntu's OpenCV
+4.5, Ceres 2.1, ONNX Runtime 1.22.0's x86 GPU release), on a copy of the repository. This checks the code, the
+patches and the build on x86-64; the Jetson is aarch64 (ARM), and its own parts are untested ("Not tested / open"):
 
 - `sources`: both LET-VINS patches apply to LET-NET2 4713802 and the model is copied in. `check` reports as intended.
 - `build`: all 8 packages build (camera_models, ov_core, ov_init, ov_msckf, holybro_vio, let_vins, px4_msgs,
@@ -1476,8 +1603,12 @@ on x86-64; the Jetson is aarch64 (ARM), and its own parts are untested ("Not tes
 
 ## Not tested / open
 
-- Everything on the X650 and the Jetson: the ONNX Runtime build (aarch64, CUDA), LET-NET2's speed on the Orin Nano,
-  the D435i's IMU through apt's librealsense on the Jetson, the baseboard's Ethernet addresses.
+- Everything on the X650 and the Jetson: the ONNX Runtime 1.29.1 build (aarch64, CUDA 13.2 + TensorRT 10.16, sm_87;
+  the `--cudnn_home`/`--tensorrt_home` paths in setup.yaml assume JetPack's packages in `/usr/lib/aarch64-linux-gnu`),
+  the Ceres build on arm64, LET-NET2's speed on the Orin NX (CUDA and TensorRT, the engine's build time), the D435i's
+  IMU through Jazzy's apt librealsense on the Jetson, the baseboard's Ethernet addresses.
+- `let_device: tensorrt` on the Orin: `let_net_check` and the replays ("TensorRT") decide; `cuda` until then.
+- Jazzy on the Jetson against PX4's agent and the laptop (Jazzy both sides now; the agent is unchanged).
 - The X650's hover thrust, vibration (IMU noise), and the heights in the configs for your field.
 - PX4 v1.17's message definitions against px4_msgs release/1.17 on the real firmware.
 - The kit GPS's wander at these low heights and small fences (no RTK).

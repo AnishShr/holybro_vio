@@ -3,7 +3,7 @@ Runs the rate_teleop node (px4_offboard_tests/rate_teleop.py): PX4 takes off in 
 cmd_vel (teleop_twist_keyboard) flies the drone through the config's body-rate controller (body rates + collective
 thrust) under the safety supervisor; the session ends on the land topic or after session.max_s, and PX4 lands on
 the spot (or first flies back above the take-off point, with return_to_takeoff: true).
-Branch jetson_x650: for the X650's Jetson (Humble); flown in SITL before, not on the X650 yet.
+Branch jetson_jazzy: for the X650's Jetson (Jazzy); flown in SITL before, not on the X650 yet.
 
     # on the X650's Jetson, with the agent up (ros2 launch px4_offboard_tests agent.launch.py)
     ros2 launch px4_offboard_tests rate_teleop.launch.py

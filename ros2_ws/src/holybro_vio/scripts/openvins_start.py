@@ -176,8 +176,10 @@ def read_live(info_topics, image_topics, imu_topic):
         subs[topic] = node.create_subscription(cls, topic, lambda msg, topic=topic: on_first(msg, topic), best_effort)
     tf_sub = node.create_subscription(TFMessage, "/tf_static", lambda msg: add_tf(tree, msg), QoSProfile(
         depth=100, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL))
-    log("waiting for %s and /tf_static (ROS_DOMAIN_ID %s, ROS_LOCALHOST_ONLY %s)", ", ".join(types),
-        os.environ.get("ROS_DOMAIN_ID", "0"), os.environ.get("ROS_LOCALHOST_ONLY", "0"))
+    # The DDS settings this process has (the launch's dds: Humble ROS_LOCALHOST_ONLY, Jazzy ROS_AUTOMATIC_DISCOVERY_RANGE)
+    dds = ", ".join("%s %s" % (k, os.environ[k]) for k in ("ROS_DOMAIN_ID", "ROS_LOCALHOST_ONLY",
+                                                         "ROS_AUTOMATIC_DISCOVERY_RANGE") if k in os.environ)
+    log("waiting for %s and /tf_static (%s)", ", ".join(types), dds or "no DDS variables set")
     t0 = t_log = time.monotonic()
     try:
         while missing():
@@ -185,7 +187,7 @@ def read_live(info_topics, image_topics, imu_topic):
             if time.monotonic() - t_log >= 5.0:
                 t_log = time.monotonic()
                 log("%.0f s, still waiting for %s. Is the camera running (realsense.launch.py), on the same "
-                    "ROS_DOMAIN_ID / ROS_LOCALHOST_ONLY?", t_log - t0, ", ".join(missing()))
+                    "DDS settings (%s)?", t_log - t0, ", ".join(missing()), dds or "none set")
         t_end = time.monotonic() + 0.5  # other latched /tf_static publishers, if they come later
         while time.monotonic() < t_end:
             rclpy.spin_once(node, timeout_sec=0.1)

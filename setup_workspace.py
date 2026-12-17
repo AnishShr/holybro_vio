@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Sets up this repository's colcon workspace, as setup.yaml says. Branch jetson_x650: the companion is the X650's
-Jetson Orin Nano (JetPack 6.2 = Ubuntu 22.04, ROS 2 Humble). The sources are prepared on the laptop and copied over:
+"""Sets up this repository's colcon workspace, as setup.yaml says. Branch jetson_jazzy: the companion is a Jetson Orin
+NX on JetPack 7.2.2 (Ubuntu 24.04, CUDA 13.2, TensorRT 10.16) with ROS 2 Jazzy; the x86 Docker image (docker/) runs it
+on ROS 2 Humble. The ROS 2 in use is the one of setup.yaml's `ros` that is installed. The sources are prepared on the
+laptop and copied over, or on the Jetson itself:
 
   sources      (laptop) initialises the submodules (OpenVINS, LET-NET2, px4_msgs, the uXRCE-DDS agent, at their pinned
                commits), applies this repository's patches and copies its files (LET-NET2's ONNX model) into them; a
@@ -8,20 +10,24 @@ Jetson Orin Nano (JetPack 6.2 = Ubuntu 22.04, ROS 2 Humble). The sources are pre
   sync         (laptop) copies the repository to the Jetson with rsync over ssh (no .git, none of OpenVINS's data,
                evaluation or docs, nor LET-NET2's unbuilt parts); the Jetson's build, install, log and data stay
   check        (Jetson) lists the missing apt packages (with the apt command; runs no sudo), Python modules, RealSense
-               udev rules, the OpenCV and CUDA the build needs, and whether ONNX Runtime is installed
-  onnxruntime  (Jetson, once, hours) builds ONNX Runtime with CUDA from source into onnxruntime.root; skipped when it
-               is there already
+               udev rules, the OpenCV, CUDA, cuDNN and TensorRT the build needs, and whether Ceres, ONNX Runtime and
+               the agent are installed
+  ceres        (Jetson, once) builds Ceres Solver 2.1 from source into ceres.root (Ubuntu 24.04's 2.2 lacks what
+               OpenVINS and VINS-Fusion use); skipped when it is there already
+  onnxruntime  (Jetson, once, hours) builds ONNX Runtime with CUDA and TensorRT from source into onnxruntime.root;
+               skipped when it is there already
   agent        (Jetson, once) builds PX4's uXRCE-DDS agent (third_party/Micro-XRCE-DDS-Agent, with its own Fast-DDS)
                into agent.root, outside the workspace; skipped when it is there already
   build        (Jetson) colcon build of holybro_vio, let_vins, px4_offboard_tests and what they need, a few compile
                jobs at a time
 
   laptop:  ./setup_workspace.py --config setup.yaml [--dry-run] sources sync
-  Jetson:  ./setup_workspace.py --config setup.yaml [--dry-run] check onnxruntime agent build
+  Jetson:  ./setup_workspace.py --config setup.yaml [--dry-run] check ceres onnxruntime agent build
 
 --dry-run prints what it would do and changes nothing (check still looks). Python 3, PyYAML.
 """
 import argparse
+import glob
 import hashlib
 import os
 import re
@@ -32,11 +38,16 @@ import sys
 
 import yaml
 
-STEPS = ("sources", "sync", "check", "onnxruntime", "agent", "build")
+STEPS = ("sources", "sync", "check", "ceres", "onnxruntime", "agent", "build")
 STAMP = ".holybro_vio_patched"  # in a patched submodule: the patches applied and files copied, with their sha256
-# ONNX Runtime as let_vins needs it: the C++ API header (either layout) and the library with its CUDA provider
+# ONNX Runtime as let_vins needs it: the C++ API header (either layout) and the library with its CUDA and TensorRT
+# providers (letvins.let_device cuda | tensorrt)
 ORT_HEADERS = ("include/onnxruntime_cxx_api.h", "include/onnxruntime/onnxruntime_cxx_api.h")
-ORT_LIBS = ("lib/libonnxruntime.so", "lib/libonnxruntime_providers_shared.so", "lib/libonnxruntime_providers_cuda.so")
+ORT_LIBS = ("lib/libonnxruntime.so", "lib/libonnxruntime_providers_shared.so", "lib/libonnxruntime_providers_cuda.so",
+            "lib/libonnxruntime_providers_tensorrt.so")
+# Ceres as the build needs it (ceres.root): its CMake package (-DCeres_DIR) and library
+CERES_CONFIG = "lib/cmake/Ceres"
+CERES_FILES = (CERES_CONFIG + "/CeresConfig.cmake", CERES_CONFIG + "/CeresConfigVersion.cmake", "lib/libceres.so")
 
 
 def sha256(path):
@@ -51,6 +62,20 @@ def log(msg):
 def fail(msg):
     print("\033[1;31m[setup] " + msg + "\033[0m", file=sys.stderr, flush=True)
     sys.exit(1)
+
+
+def header_version(candidates, names):
+    """The version a header's #defines give (names: the major, minor, patch macros; any one of the lists in names),
+    from the first header of candidates (glob patterns) that exists: (path, "x.y.z"), or (None, None)"""
+    for pattern in candidates:
+        for path in sorted(glob.glob(pattern)):
+            text = open(path, errors="replace").read()
+            for macros in names:
+                found = [re.search(r"#define\s+%s\s+(\d+)" % m, text) for m in macros]
+                if all(found):
+                    return path, ".".join(f.group(1) for f in found)
+            return path, "?"
+    return None, None
 
 
 class Setup(object):
@@ -77,12 +102,25 @@ class Setup(object):
             if subprocess.run(cmd, env=env).returncode != 0:
                 fail("failed: %s" % " ".join(cmd))
 
+    def distro(self):
+        """The ROS 2 in use: the one of setup.yaml's ros (name: folder) that is installed; with more than one
+        installed, the one ROS_DISTRO names. (name, folder)"""
+        ros = self.need("ros")
+        if not isinstance(ros, dict) or not ros:
+            fail("%s: ros: the ROS 2 distributions, name: folder" % self.config)
+        there = [d for d in ros if os.path.isfile(os.path.join(os.path.expanduser(ros[d]), "setup.bash"))]
+        if len(there) > 1 and os.environ.get("ROS_DISTRO") in there:
+            there = [os.environ["ROS_DISTRO"]]
+        if len(there) != 1:
+            fail("%s: ROS 2 %s installed (setup.yaml ros: %s)%s" % (
+                self.config, "isn't" if not there else "%s are all" % " and ".join(there),
+                ", ".join("%s %s" % (d, p) for d, p in ros.items()),
+                "" if not there else ": source the one to use (ROS_DISTRO names it)"))
+        return there[0], os.path.expanduser(ros[there[0]])
+
     def ros_bash(self, script):
         """bash -c with ROS sourced"""
-        setup = os.path.join(self.need("ros"), "setup.bash")
-        if not os.path.isfile(setup):
-            (log if self.dry else fail)("no ROS at %s (setup.yaml ros): this runs on the Jetson, with ROS 2 Humble"
-                                        % self.need("ros"))
+        setup = os.path.join(self.distro()[1], "setup.bash")
         return ["bash", "-c", "source %s && %s" % (shlex.quote(setup), script)]
 
     def expand(self, key):
@@ -102,6 +140,21 @@ class Setup(object):
         root = self.expand("onnxruntime.root")
         missing = [] if any(os.path.isfile(os.path.join(root, h)) for h in ORT_HEADERS) else [ORT_HEADERS[0]]
         return missing + [lib for lib in ORT_LIBS if not os.path.isfile(os.path.join(root, lib))]
+
+    def ceres_missing(self):
+        """What of Ceres isn't in ceres.root, or its version if it isn't ceres.tag's: empty when it is installed"""
+        root = self.expand("ceres.root")
+        missing = [f for f in CERES_FILES if not os.path.isfile(os.path.join(root, f))]
+        if missing:
+            return missing
+        found = re.search(r'PACKAGE_VERSION\s+"([^"]+)"', open(os.path.join(root, CERES_FILES[1])).read())
+        version = found.group(1) if found else "?"
+        return [] if version == str(self.need("ceres.tag")) else ["version %s, not %s" % (version, self.need("ceres.tag"))]
+
+    def build_arg(self, flag):
+        """The value after flag in onnxruntime.build_args (None if flag isn't there)"""
+        args = [str(a) for a in self.need("onnxruntime.build_args")]
+        return args[args.index(flag) + 1] if flag in args[:-1] else None
 
     def check_patched(self, then):
         """Stops unless every source is there and patched as setup.yaml says (a dry run only says so)"""
@@ -173,10 +226,10 @@ class Setup(object):
 
     # ---------------------------------------------------------------------------------------------------- check
     def check(self):
-        if not os.path.isfile(os.path.join(self.need("ros"), "setup.bash")):
-            fail("no ROS at %s (setup.yaml ros): check runs on the Jetson, with ROS 2 Humble" % self.need("ros"))
+        distro = self.distro()[0]
+        log("ROS 2 %s (%s)" % (distro, self.distro()[1]))
         missing = []
-        for pkg in self.need("apt"):
+        for pkg in [p.replace("{distro}", distro) for p in self.need("apt")]:
             out = subprocess.run(["dpkg-query", "-W", "-f=${Status}", pkg], stdout=subprocess.PIPE,
                                  stderr=subprocess.DEVNULL, universal_newlines=True).stdout
             if out.strip() != "install ok installed":
@@ -191,7 +244,7 @@ class Setup(object):
         else:
             log("apt: all %d packages installed" % len(self.need("apt")))
         if out:
-            log("missing Python modules: %s (apt: python3-<name>, ROS ones ros-humble-<name>)" % " ".join(out))
+            log("missing Python modules: %s (apt: python3-<name>, ROS ones ros-%s-<name>)" % (" ".join(out), distro))
         else:
             log("Python: all %d modules found" % len(modules))
         rules = [r for r in self.need("udev_rules") if os.path.isfile(r)]
@@ -202,21 +255,35 @@ class Setup(object):
                 "/lib/udev/rules.d/60-librealsense2-udev-rules.rules to /etc/udev/rules.d/ here, then "
                 "sudo udevadm control --reload-rules && sudo udevadm trigger, and replug the camera"
                 % ", ".join(self.need("udev_rules")))
-        # OpenCV: ros-humble-cv-bridge is built against Ubuntu's 4.5; JetPack's 4.8 (nvidia "opencv" packages) installs
-        # under the same name libopencv-dev, and let_vins would then mix the two
+        # OpenCV: ros-<distro>-cv-bridge is built against Ubuntu's (versions "+dfsg"); NVIDIA's OpenCV (JetPack's
+        # nvidia-opencv) installs under the same name libopencv-dev, and let_vins would then mix the two
         version = subprocess.run(["dpkg-query", "-W", "-f=${Version}", "libopencv-dev"], stdout=subprocess.PIPE,
                                  stderr=subprocess.DEVNULL, universal_newlines=True).stdout.strip()
-        if version and not version.startswith("4.5"):
-            log("WARNING: libopencv-dev %s is installed, not Ubuntu 22.04's 4.5 that ros-humble-cv-bridge is built "
-                "against (JetPack's OpenCV?). Replace it with Ubuntu's: sudo apt purge 'libopencv*' 'opencv-*' "
-                "nvidia-opencv; sudo apt install libopencv-dev python3-opencv ros-humble-cv-bridge (README)" % version)
+        if version and "+dfsg" not in version:
+            log("WARNING: libopencv-dev %s is installed, not Ubuntu's that ros-%s-cv-bridge is built against "
+                "(JetPack's OpenCV?). Replace it with Ubuntu's: sudo apt purge 'libopencv*' 'opencv-*' nvidia-opencv; "
+                "sudo apt install libopencv-dev python3-opencv ros-%s-cv-bridge (README)" % (version, distro, distro))
         elif version:
             log("OpenCV: libopencv-dev %s" % version)
-        nvcc = "/usr/local/cuda/bin/nvcc"
-        cudnn = [h for h in ("/usr/include/cudnn_version.h", "/usr/include/aarch64-linux-gnu/cudnn_version.h")
-                 if os.path.isfile(h)]
-        log("CUDA %s, cuDNN headers %s (both needed by the onnxruntime step: sudo apt install nvidia-jetpack)"
-            % ("found" if os.access(nvcc, os.X_OK) else "NOT found (%s)" % nvcc, cudnn[0] if cudnn else "NOT found"))
+        # What the onnxruntime step builds against (JetPack's; informative: the step itself stops if one is missing)
+        nvcc = os.path.join(self.build_arg("--cuda_home") or "/usr/local/cuda", "bin", "nvcc")
+        cuda = subprocess.run([nvcc, "--version"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              universal_newlines=True).stdout if os.access(nvcc, os.X_OK) else ""
+        cuda = re.search(r"release ([\d.]+)", cuda)
+        cudnn = header_version(["/usr/include/cudnn_version.h", "/usr/include/*/cudnn_version.h"],
+                               [("CUDNN_MAJOR", "CUDNN_MINOR", "CUDNN_PATCHLEVEL")])
+        trt = header_version(["/usr/include/NvInferVersion.h", "/usr/include/*/NvInferVersion.h"],
+                             [("NV_TENSORRT_MAJOR", "NV_TENSORRT_MINOR", "NV_TENSORRT_PATCH"),
+                              ("TRT_MAJOR_ENTERPRISE", "TRT_MINOR_ENTERPRISE", "TRT_PATCH_ENTERPRISE")])
+        parser = glob.glob("/usr/include/NvOnnxParser.h") + glob.glob("/usr/include/*/NvOnnxParser.h")
+        log("CUDA %s, cuDNN %s, TensorRT %s, its ONNX parser %s (the onnxruntime step; JetPack's: sudo apt install "
+            "nvidia-jetpack)" % (cuda.group(1) if cuda else "NOT found (%s)" % nvcc,
+                                 "%s (%s)" % (cudnn[1], cudnn[0]) if cudnn[0] else "NOT found",
+                                 "%s (%s)" % (trt[1], trt[0]) if trt[0] else "NOT found",
+                                 parser[0] if parser else "NOT found"))
+        ceres = self.ceres_missing()
+        log("Ceres %s in %s: %s" % (self.need("ceres.tag"), self.need("ceres.root"), "installed" if not ceres else
+                                     "missing %s (the ceres step)" % ", ".join(ceres)))
         ort = self.ort_missing()
         log("ONNX Runtime in %s: %s" % (self.need("onnxruntime.root"), "installed" if not ort else
                                          "missing %s (the onnxruntime step)" % ", ".join(ort)))
@@ -232,6 +299,38 @@ class Setup(object):
         if (missing or out) and not self.dry:
             fail("install the missing packages, then run this again")
 
+    # ---------------------------------------------------------------------------------------------------- ceres
+    def ceres(self):
+        root, src, build = self.expand("ceres.root"), self.expand("ceres.source"), self.expand("ceres.build")
+        missing = self.ceres_missing()
+        if not missing:
+            log("Ceres %s is installed in %s already: nothing to do (delete it to build again)"
+                % (self.need("ceres.tag"), root))
+            return
+        if os.path.isfile(os.path.join(root, CERES_FILES[1])):
+            (log if self.dry else fail)("%s holds another Ceres (%s): delete it (and %s), then run ceres again"
+                                        % (root, ", ".join(missing), build))
+        jobs = self.need("ceres.jobs")
+        if not isinstance(jobs, int) or isinstance(jobs, bool) or jobs < 1:
+            fail("%s: ceres.jobs %r: a number of jobs, 1 or more" % (self.config, jobs))
+        if not os.path.isdir(os.path.join(src, ".git")):
+            self.run(["git", "clone", "--depth", "1", "--branch", str(self.need("ceres.tag")),
+                      self.need("ceres.repository"), src])
+        else:
+            log("%s exists: building it as it is (delete it for a fresh clone of %s)" % (src, self.need("ceres.tag")))
+        args = [str(a) for a in self.need("ceres.cmake_args")]
+        # Without ROS's environment: nothing of ROS's belongs in Ceres
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("CMAKE_PREFIX_PATH", "AMENT_PREFIX_PATH", "COLCON_PREFIX_PATH", "LD_LIBRARY_PATH")}
+        self.run(["cmake", "-S", src, "-B", build, "-DCMAKE_INSTALL_PREFIX=" + root] + args, env=env)
+        self.run(["cmake", "--build", build, "--parallel", str(jobs)], env=env)
+        self.run(["cmake", "--install", build], env=env)
+        if not self.dry:
+            missing = self.ceres_missing()
+            if missing:
+                fail("Ceres built, but %s: %s" % (root, ", ".join(missing)))
+            log("Ceres %s installed in %s; %s and %s can go" % (self.need("ceres.tag"), root, src, build))
+
     # ---------------------------------------------------------------------------------------------- onnxruntime
     def onnxruntime(self):
         root, src = self.expand("onnxruntime.root"), self.expand("onnxruntime.source")
@@ -243,12 +342,12 @@ class Setup(object):
                              universal_newlines=True).stdout if os.access(cmake, os.X_OK) else ""
         found = re.search(r"version (\d+)\.(\d+)", out)
         if not found or (int(found.group(1)), int(found.group(2))) < (3, 28):
-            (log if self.dry else fail)("onnxruntime.cmake %s is %s: ONNX Runtime needs CMake 3.28 or newer. "
-                                        "pip3 install --user \"cmake>=3.28,<4\"" % (cmake, "missing" if not found else
+            (log if self.dry else fail)("onnxruntime.cmake %s is %s: ONNX Runtime needs CMake 3.28 or newer "
+                                        "(Ubuntu 24.04's: sudo apt install cmake)" % (cmake, "missing" if not found else
                                                                                        found.group(0)))
-        for path in ("/usr/local/cuda/bin/nvcc",):
-            if not os.access(path, os.X_OK):
-                (log if self.dry else fail)("%s not found: the CUDA toolkit (sudo apt install nvidia-jetpack)" % path)
+        nvcc = os.path.join(self.build_arg("--cuda_home") or "/usr/local/cuda", "bin", "nvcc")
+        if not os.access(nvcc, os.X_OK):
+            (log if self.dry else fail)("%s not found: the CUDA toolkit (sudo apt install nvidia-jetpack)" % nvcc)
         if not os.path.isdir(os.path.join(src, ".git")):
             self.run(["git", "clone", "--recursive", "--depth", "1", "--branch", self.need("onnxruntime.tag"),
                       self.need("onnxruntime.repository"), src])
@@ -312,8 +411,14 @@ class Setup(object):
         if "let_vins" in self.need("colcon.packages_up_to") and self.ort_missing():
             (log if self.dry else fail)("let_vins needs ONNX Runtime in %s (missing %s): the onnxruntime step first"
                                         % (self.need("onnxruntime.root"), ", ".join(self.ort_missing())))
+        if self.ceres_missing():
+            (log if self.dry else fail)("OpenVINS and let_vins need Ceres %s in %s (%s): the ceres step first"
+                                        % (self.need("ceres.tag"), self.need("ceres.root"),
+                                           ", ".join(self.ceres_missing())))
         env = dict(os.environ, MAKEFLAGS="-j%d" % jobs)
-        cmake_args = list(self.need("colcon.cmake_args")) + ["-DONNXRUNTIME_ROOTDIR=" + self.expand("onnxruntime.root")]
+        cmake_args = list(self.need("colcon.cmake_args")) + [
+            "-DONNXRUNTIME_ROOTDIR=" + self.expand("onnxruntime.root"),
+            "-DCeres_DIR=" + os.path.join(self.expand("ceres.root"), CERES_CONFIG)]
         script = ("cd %s && colcon build --symlink-install --executor sequential --packages-up-to %s --cmake-args %s"
                   % (shlex.quote(ws), " ".join(shlex.quote(p) for p in self.need("colcon.packages_up_to")),
                      " ".join(shlex.quote(c) for c in cmake_args)))
@@ -328,8 +433,8 @@ def main():
                                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     ap.add_argument("--config", required=True, help="setup.yaml")
     ap.add_argument("--dry-run", action="store_true", help="print what it would do, change nothing")
-    ap.add_argument("steps", nargs="+", metavar="STEP", help="sources, sync (laptop); check, onnxruntime, agent, "
-                                                             "build (Jetson)")
+    ap.add_argument("steps", nargs="+", metavar="STEP", help="sources, sync (laptop); check, ceres, onnxruntime, "
+                                                             "agent, build (Jetson)")
     a = ap.parse_args()
     for step in a.steps:
         if step not in STEPS:

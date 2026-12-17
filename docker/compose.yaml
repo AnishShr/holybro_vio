@@ -1,4 +1,4 @@
-# holybro_vio on ROS 2 Humble, x86 + NVIDIA GPU (Dockerfile): building and replaying off the Jetson.
+# holybro_vio on ROS 2 Humble, x86 + NVIDIA GPU (Dockerfile): building and replaying off the Jetson (Jazzy there).
 # From the repository's root (the NVIDIA Container Toolkit on the host, for the GPU):
 #   build:  docker compose -f docker/compose.yaml build
 #   start:  docker compose -f docker/compose.yaml run --rm --user "$(id -u):$(id -g)" --name holybro_vio holybro_vio
@@ -7,7 +7,7 @@
 #     -p 127.0.0.1:8888:8888/udp before --name (PX4's uXRCE-DDS port into the container)
 # Always --rm (the container goes when its shell exits) and --user (files in the repository stay yours).
 # Inside, once (README "Docker"):
-#   ./setup_workspace.py --config setup.yaml sources check onnxruntime agent build
+#   ./setup_workspace.py --config setup.yaml sources check ceres onnxruntime agent build
 name: holybro_vio                # the volume: holybro_vio_home
 services:
   holybro_vio:
@@ -26,7 +26,7 @@ services:
       # kept for the next runs on that GPU
       - CUDA_CACHE_MAXSIZE=4294967296
     volumes:
-      - home:/home/holybro                      # the agent's build, logs, CUDA's cache: kept across containers
+      - home:/home/holybro                      # Ceres, the agent's build, logs, CUDA's cache: kept across containers
       - ..:/home/holybro/holybro_vio             # the repository (its ros2_ws build, data/ for runs and replays)
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       # the host's users and groups, read only: --user's uid has a name (not "I have no name!"), and so do the groups

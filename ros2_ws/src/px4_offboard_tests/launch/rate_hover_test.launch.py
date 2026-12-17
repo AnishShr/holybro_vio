@@ -2,7 +2,7 @@
 Runs the rate_hover_test node (px4_offboard_tests/rate_hover_test.py): PX4 takes off in Offboard position control,
 the config's controller then flies with body rates + collective thrust (hover, then the config's steps) under the
 safety supervisor, hands back to PX4's position control and PX4 lands.
-Branch jetson_x650: for the X650's Jetson (Humble); flown in SITL before, not on the X650 yet.
+Branch jetson_jazzy: for the X650's Jetson (Jazzy); flown in SITL before, not on the X650 yet.
 
     # on the X650's Jetson, with the agent up (ros2 launch px4_offboard_tests agent.launch.py)
     ros2 launch px4_offboard_tests rate_hover_test.launch.py

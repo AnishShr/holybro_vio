@@ -1,0 +1,435 @@
+diff --git a/VINS/VINS-Fusion/vins_estimator/CMakeLists.txt b/VINS/VINS-Fusion/vins_estimator/CMakeLists.txt
+index 863816b..ab1bbd0 100644
+--- a/VINS/VINS-Fusion/vins_estimator/CMakeLists.txt
++++ b/VINS/VINS-Fusion/vins_estimator/CMakeLists.txt
+@@ -6,6 +6,8 @@
+ # holybro_vio's letvins_jetson.patch (on the Jetson): camera_models is LET-NET2's own copy, ported to ROS 2 the same way;
+ # ONNX Runtime from -DONNXRUNTIME_ROOTDIR=... (setup_workspace.py passes setup.yaml's onnxruntime.root), found at run
+ # time through the installed programs' RPATH; Ceres 2.0 (Ubuntu 22.04's) is enough.
++# holybro_vio's letvins_jetson_jazzy.patch: Ceres 2.1 built from source (setup_workspace.py ceres: Ubuntu 24.04's 2.2
++# lacks LocalParameterization), found by -DCeres_DIR; let_net_check (LET-NET2's maps from two providers on a bag).
+ # Only the ROS node is built; the dataset test programs (KITTI, UMA-VI, deep sea) are not.
+ cmake_minimum_required(VERSION 3.8)
+ project(let_vins)
+@@ -76,8 +78,15 @@ target_include_directories(let_image_node PRIVATE src)
+ ament_target_dependencies(let_image_node rclcpp sensor_msgs cv_bridge)
+ target_link_libraries(let_image_node ${OpenCV_LIBS} onnxruntime)
+ 
++# LET-NET2's maps from two ONNX Runtime providers on the same images of a bag (src/let_net_check.cpp)
++find_package(rosbag2_cpp REQUIRED)
++add_executable(let_net_check src/let_net_check.cpp src/featureTracker/let_net.cpp)
++target_include_directories(let_net_check PRIVATE src)
++ament_target_dependencies(let_net_check rclcpp rosbag2_cpp sensor_msgs cv_bridge)
++target_link_libraries(let_net_check ${OpenCV_LIBS} onnxruntime)
++
+ # The installed programs find libonnxruntime.so (and it its CUDA provider, next to it) without LD_LIBRARY_PATH
+-set_target_properties(let_vins_node let_image_node PROPERTIES INSTALL_RPATH "${ONNXRUNTIME_ROOTDIR}/lib")
+-install(TARGETS let_vins_node let_image_node DESTINATION lib/${PROJECT_NAME})
++set_target_properties(let_vins_node let_image_node let_net_check PROPERTIES INSTALL_RPATH "${ONNXRUNTIME_ROOTDIR}/lib")
++install(TARGETS let_vins_node let_image_node let_net_check DESTINATION lib/${PROJECT_NAME})
+ 
+ ament_package()
+diff --git a/VINS/VINS-Fusion/vins_estimator/package.xml b/VINS/VINS-Fusion/vins_estimator/package.xml
+index ac6b701..406e9db 100644
+--- a/VINS/VINS-Fusion/vins_estimator/package.xml
++++ b/VINS/VINS-Fusion/vins_estimator/package.xml
+@@ -23,6 +23,7 @@
+   <depend>tf2_ros</depend>
+   <depend>cv_bridge</depend>
+   <depend>camera_models</depend>
++  <depend>rosbag2_cpp</depend> <!-- let_net_check (letvins_jetson_jazzy.patch) -->
+ 
+   <export>
+     <build_type>ament_cmake</build_type>
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.cpp b/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.cpp
+index 2f724b4..386b284 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.cpp
++++ b/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.cpp
+@@ -51,6 +51,8 @@ int FLOW_TYPE;
+ std::string LET_MODEL_PATH;
+ std::string LET_DEVICE;
+ int LET_THREADS;
++bool LET_TRT_FP16;
++std::string LET_TRT_CACHE;
+ std::string TIMING_PATH;
+ int DETECTOR;
+ bool DETECT_ON_LET;
+@@ -93,6 +95,8 @@ void readParameters(std::string config_file)
+     LET_MODEL_PATH.clear();
+     LET_DEVICE = "cuda";
+     LET_THREADS = 0;
++    LET_TRT_FP16 = false;
++    LET_TRT_CACHE.clear();
+     // letvins_ros2.patch: the detector and the image it runs on
+     std::string detector = "gftt", detect_on = "image";
+     if (!fsSettings["detector"].empty())
+@@ -142,6 +146,17 @@ void readParameters(std::string config_file)
+         fsSettings["let_device"] >> LET_DEVICE;
+     if (!fsSettings["let_threads"].empty())
+         LET_THREADS = fsSettings["let_threads"];
++    // letvins_jetson_jazzy.patch: let_device tensorrt (LET-NET2 only) needs let_trt_fp16 and let_trt_cache
++    if (LET_DEVICE == "tensorrt" && (FLOW_TYPE == LET_FLOW || DETECT_ON_LET))
++    {
++        if (fsSettings["let_trt_fp16"].empty() || fsSettings["let_trt_cache"].empty())
++        {
++            ROS_ERROR("%s: let_device tensorrt needs let_trt_fp16 and let_trt_cache", config_file.c_str());
++            ROS_BREAK();
++        }
++        LET_TRT_FP16 = static_cast<int>(fsSettings["let_trt_fp16"]) != 0;
++        fsSettings["let_trt_cache"] >> LET_TRT_CACHE;
++    }
+     TIMING_PATH.clear();
+     if (!fsSettings["timing_path"].empty())
+         fsSettings["timing_path"] >> TIMING_PATH;
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.h b/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.h
+index 4294d58..6e6f88c 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/estimator/parameters.h
+@@ -70,8 +70,10 @@ extern int FLOW_BACK;
+ // 1 (LEARNED_FLOW) and 3 (LET_COV) need networks that LET-NET2 doesn't publish and are refused.
+ extern int FLOW_TYPE;
+ extern std::string LET_MODEL_PATH; // let_model: the ONNX model (export_letnet2_onnx.py); relative: to the LET-NET2 repo
+-extern std::string LET_DEVICE;     // let_device: cuda or cpu (ONNX Runtime's execution provider)
++extern std::string LET_DEVICE;     // let_device: cuda, tensorrt (LET-NET2 only) or cpu (ONNX Runtime's provider)
+ extern int LET_THREADS;            // let_threads: CPU threads of ONNX Runtime (0: its default)
++extern bool LET_TRT_FP16;          // let_trt_fp16: TensorRT may run in FP16 (let_device tensorrt)
++extern std::string LET_TRT_CACHE;  // let_trt_cache: folder of TensorRT's engine and timing caches (let_device tensorrt)
+ extern std::string TIMING_PATH;    // timing_path: per-frame front-end timing file; empty or missing: none
+ // letvins_ros2.patch: how new features are found (where the tracker has fewer than max_cnt)
+ //   detector:  gftt (cv::goodFeaturesToTrack, VINS-Fusion's) or superpoint (SuperPoint keypoints, superpoint.h)
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/featureTracker/feature_tracker.cpp b/VINS/VINS-Fusion/vins_estimator/src/featureTracker/feature_tracker.cpp
+index f52072a..b7b680c 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/featureTracker/feature_tracker.cpp
++++ b/VINS/VINS-Fusion/vins_estimator/src/featureTracker/feature_tracker.cpp
+@@ -76,7 +76,7 @@ void FeatureTracker::load_model()
+ {
+     if (FLOW_TYPE == LET_FLOW || DETECT_ON_LET)
+     {
+-        let_net_ = std::make_shared<LetNet>(LET_MODEL_PATH, LET_DEVICE, LET_THREADS);
++        let_net_ = std::make_shared<LetNet>(LET_MODEL_PATH, LET_DEVICE, LET_THREADS, LET_TRT_FP16, LET_TRT_CACHE);
+         let_net_->warmUp(ROW, COL);
+     }
+     if (DETECTOR == SUPERPOINT_DETECTOR) // on LET-NET2's device
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/featureTracker/let_net.cpp b/VINS/VINS-Fusion/vins_estimator/src/featureTracker/let_net.cpp
+index 93b52eb..971cb79 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/featureTracker/let_net.cpp
++++ b/VINS/VINS-Fusion/vins_estimator/src/featureTracker/let_net.cpp
+@@ -7,17 +7,38 @@
+ #include "../utility/ros_compat.h"
+ #include "../utility/tic_toc.h"
+ 
+-LetNet::LetNet(const std::string &model_path, const std::string &device, int threads)
++LetNet::LetNet(const std::string &model_path, const std::string &device, int threads, bool trt_fp16,
++               const std::string &trt_cache)
+     : env_(ORT_LOGGING_LEVEL_WARNING, "let_net"),
+       memory_info_(Ort::MemoryInfo::CreateCpu(OrtAllocatorType::OrtArenaAllocator, OrtMemType::OrtMemTypeDefault))
+ {
+-    if (device != "cuda" && device != "cpu")
+-        throw std::runtime_error("let_device " + device + ": use cuda or cpu");
++    if (device != "cuda" && device != "tensorrt" && device != "cpu")
++        throw std::runtime_error("let_device " + device + ": use cuda, tensorrt or cpu");
+     Ort::SessionOptions options;
+     options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+     if (threads > 0)
+         options.SetIntraOpNumThreads(threads);
+-    if (device == "cuda")
++    if (device == "tensorrt")
++    {
++        // letvins_jetson_jazzy.patch: TensorRT first. The model's input size is dynamic: TensorRT builds its engine for
++        // the size of the first image (warmUp's), and keeps it with its timing cache in trt_cache, where the next
++        // runs at that size find it. An engine is for one TensorRT version and GPU: a new JetPack rebuilds it
++        if (trt_cache.empty())
++            throw std::runtime_error("let_device tensorrt needs a cache folder (let_trt_cache)");
++        const OrtApi &api = Ort::GetApi();
++        OrtTensorRTProviderOptionsV2 *trt = nullptr;
++        Ort::ThrowOnError(api.CreateTensorRTProviderOptions(&trt));
++        std::unique_ptr<OrtTensorRTProviderOptionsV2, decltype(api.ReleaseTensorRTProviderOptions)> release(
++            trt, api.ReleaseTensorRTProviderOptions);
++        const std::vector<const char *> keys{"device_id", "trt_fp16_enable", "trt_engine_cache_enable",
++                                             "trt_engine_cache_path", "trt_timing_cache_enable",
++                                             "trt_timing_cache_path"};
++        const std::vector<const char *> values{"0", trt_fp16 ? "1" : "0", "1", trt_cache.c_str(), "1",
++                                               trt_cache.c_str()};
++        Ort::ThrowOnError(api.UpdateTensorRTProviderOptions(trt, keys.data(), values.data(), keys.size()));
++        options.AppendExecutionProvider_TensorRT_V2(*trt);
++    }
++    if (device == "cuda" || device == "tensorrt") // tensorrt: CUDA behind it, for the nodes TensorRT doesn't take
+     {
+         OrtCUDAProviderOptions cuda{};
+         cuda.device_id = 0;
+@@ -38,8 +59,9 @@ LetNet::LetNet(const std::string &model_path, const std::string &device, int thr
+     if (in.size() != 3 || out.size() != 4 || out[3] != 3)
+         throw std::runtime_error(model_path + ": expected input [1,H,W] and output [1,H,W,3] "
+                                               "(export_letnet2_onnx.py's model)");
+-    ROS_INFO("LET-NET2 model %s on %s (%s %s, threads %d)", model_path.c_str(), device.c_str(), input_name_.c_str(),
+-             output_name_.c_str(), threads);
++    const std::string trt = device == "tensorrt" ? (trt_fp16 ? " (FP16, cache " : " (FP32, cache ") + trt_cache + ")" : "";
++    ROS_INFO("LET-NET2 model %s on %s%s (%s %s, threads %d)", model_path.c_str(), device.c_str(), trt.c_str(),
++             input_name_.c_str(), output_name_.c_str(), threads);
+ }
+ 
+ cv::Mat LetNet::infer(const cv::Mat &gray)
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/featureTracker/let_net.h b/VINS/VINS-Fusion/vins_estimator/src/featureTracker/let_net.h
+index ce986f1..b18edb5 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/featureTracker/let_net.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/featureTracker/let_net.h
+@@ -13,14 +13,19 @@
+ class LetNet
+ {
+ public:
+-    // device: "cuda" (ONNX Runtime's CUDA provider, GPU 0) or "cpu"; threads: CPU threads (0: ONNX Runtime's default)
+-    LetNet(const std::string &model_path, const std::string &device, int threads);
++    // device: "cuda" (ONNX Runtime's CUDA provider, GPU 0), "tensorrt" (its TensorRT provider, with CUDA behind it for
++    // what TensorRT doesn't take; letvins_jetson_jazzy.patch) or "cpu"; threads: CPU threads (0: ONNX Runtime's
++    // default). tensorrt: trt_fp16 lets TensorRT use FP16; trt_cache is the folder of its engine and timing caches (the
++    // engine is built at the first run, in warmUp, minutes; later runs load it from there)
++    LetNet(const std::string &model_path, const std::string &device, int threads, bool trt_fp16,
++           const std::string &trt_cache);
+ 
+     // A grey CV_8UC1 image -> its CV_8UC3 feature map, same size (as the TensorRT path's output.convertTo(CV_8UC3))
+     cv::Mat infer(const cv::Mat &gray);
+ 
+     // Runs the network once on a rows x cols image, so the first frame of a run doesn't pay for the CUDA kernel
+-    // compilation (no sm_120 kernels in ONNX Runtime 1.22: the driver compiles them from PTX) and cuDNN's set-up
++    // compilation (no sm_120 kernels in ONNX Runtime 1.22: the driver compiles them from PTX) and cuDNN's set-up, nor
++    // for TensorRT's engine (built for this image size, or loaded from trt_cache)
+     void warmUp(int rows, int cols);
+ 
+ private:
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/let_image_main.cpp b/VINS/VINS-Fusion/vins_estimator/src/let_image_main.cpp
+index d07e81c..37c3b22 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/let_image_main.cpp
++++ b/VINS/VINS-Fusion/vins_estimator/src/let_image_main.cpp
+@@ -10,7 +10,11 @@
+ // Logs a [timing] line every 2 s. One LET-NET2 session; the callbacks run one at a time (single-threaded executor).
+ // ~/feature (bgr8): the 3-channel maps of all cameras side by side (input_topics order) once each has one for the same
+ // stamp, as let_vins' ~/let_feature, for vio_bringup's live plot; only while someone subscribes to it.
++#if __has_include(<cv_bridge/cv_bridge.hpp>) // Jazzy has only the .hpp, Humble only the .h
++#include <cv_bridge/cv_bridge.hpp>
++#else
+ #include <cv_bridge/cv_bridge.h>
++#endif
+ #include <rclcpp/rclcpp.hpp>
+ #include <sensor_msgs/msg/image.hpp>
+ 
+@@ -57,13 +61,15 @@ public:
+         const int warm_h = declare_parameter<int>("warmup_height", 0);
+         const bool reliable = declare_parameter<bool>("image_reliable", true);
+         const std::string timing_path = declare_parameter<std::string>("timing_path", "");
++        const bool trt_fp16 = declare_parameter<bool>("trt_fp16", false);          // device tensorrt
++        const std::string trt_cache = declare_parameter<std::string>("trt_cache", ""); // device tensorrt
+         if (model.empty() || topics.empty() || prefix.empty())
+             throw std::runtime_error("let_image_node needs the parameters model, input_topics and output_prefix");
+         if (output_ != "bgr" && output_ != "gray" && output_ != "mean" && output_ != "c0" && output_ != "c1" &&
+             output_ != "c2")
+             throw std::runtime_error("output " + output_ + ": use bgr, gray, mean, c0, c1 or c2");
+ 
+-        net_ = std::make_unique<LetNet>(model, device, threads);
++        net_ = std::make_unique<LetNet>(model, device, threads, trt_fp16, trt_cache);
+         if (warm_w > 0 && warm_h > 0)
+             net_->warmUp(warm_h, warm_w); // before subscribing: the first image doesn't pay for it
+         if (!timing_path.empty())
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/let_net_check.cpp b/VINS/VINS-Fusion/vins_estimator/src/let_net_check.cpp
+new file mode 100644
+index 0000000..08d0799
+--- /dev/null
++++ b/VINS/VINS-Fusion/vins_estimator/src/let_net_check.cpp
+@@ -0,0 +1,166 @@
++// letvins_jetson_jazzy.patch: LET-NET2's feature maps from two ONNX Runtime providers (e.g. cuda and tensorrt with
++// FP16) on the same images of a recorded run: how many 8-bit levels the two maps differ by, and each provider's time
++// per image. The check before letvins.let_device changes (holybro_vio's README "TensorRT"). It reads the bag itself: no
++// ROS node, no topics.
++//
++//   let_net_check --model ONNX --bag DIR --topic TOPIC --frames N --a DEVICE --b DEVICE --trt-fp16 true|false
++//                 --trt-cache DIR
++//
++// --model      LET-NET2's ONNX model (ros2_ws/src/LET-NET2/weight/letnet2_desc.onnx)
++// --bag        a bag folder with the camera's images (a run recorded with record:=all: <run>/bag)
++// --topic      the images to read (mono8), e.g. /camera/infra1/image_rect_raw
++// --frames     how many images (from the start of the bag); 0: all
++// --a, --b     the two providers: cuda, tensorrt or cpu (as letvins.let_device)
++// --trt-fp16   for tensorrt: TensorRT may use FP16 (letvins.let_trt_fp16)
++// --trt-cache  for tensorrt: its engine cache folder (letvins.let_trt_cache; created if missing)
++#include <algorithm>
++#include <chrono>
++#include <cstdio>
++#include <filesystem>
++#include <map>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include <opencv2/core.hpp>
++#include <rclcpp/serialization.hpp>
++#include <rclcpp/serialized_message.hpp>
++#include <rosbag2_cpp/reader.hpp>
++#include <rosbag2_storage/storage_filter.hpp>
++#include <sensor_msgs/msg/image.hpp>
++#if __has_include(<cv_bridge/cv_bridge.hpp>) // Jazzy has only the .hpp, Humble only the .h
++#include <cv_bridge/cv_bridge.hpp>
++#else
++#include <cv_bridge/cv_bridge.h>
++#endif
++
++#include "featureTracker/let_net.h"
++
++namespace
++{
++const std::vector<std::string> KEYS{"--model", "--bag", "--topic", "--frames", "--a", "--b", "--trt-fp16", "--trt-cache"};
++
++int usage(const char *why)
++{
++    std::fprintf(stderr, "let_net_check: %s\nusage: let_net_check --model ONNX --bag DIR --topic TOPIC --frames N "
++                         "--a DEVICE --b DEVICE --trt-fp16 true|false --trt-cache DIR\n", why);
++    return 2;
++}
++
++double ms_since(std::chrono::steady_clock::time_point t0)
++{
++    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
++}
++} // namespace
++
++int main(int argc, char **argv)
++{
++    std::map<std::string, std::string> arg;
++    for (int i = 1; i < argc; i += 2)
++    {
++        if (std::find(KEYS.begin(), KEYS.end(), argv[i]) == KEYS.end() || i + 1 >= argc)
++            return usage((std::string("unknown option or no value: ") + argv[i]).c_str());
++        arg[argv[i]] = argv[i + 1];
++    }
++    for (const std::string &key : KEYS)
++        if (!arg.count(key))
++            return usage((key + " missing").c_str());
++    if (arg["--trt-fp16"] != "true" && arg["--trt-fp16"] != "false")
++        return usage("--trt-fp16: true or false");
++    int frames = 0;
++    try
++    {
++        frames = std::stoi(arg["--frames"]);
++    }
++    catch (const std::exception &)
++    {
++        frames = -1;
++    }
++    if (frames < 0)
++        return usage("--frames: a number, 0 (all) or more");
++    const bool fp16 = arg["--trt-fp16"] == "true";
++    const std::string cache = arg["--trt-cache"];
++    if (arg["--a"] == "tensorrt" || arg["--b"] == "tensorrt")
++        std::filesystem::create_directories(cache); // ONNX Runtime makes only the last folder of the path
++
++    try
++    {
++        LetNet a(arg["--model"], arg["--a"], 0, fp16, cache);
++        LetNet b(arg["--model"], arg["--b"], 0, fp16, cache);
++
++        rosbag2_cpp::Reader reader;
++        reader.open(arg["--bag"]);
++        rosbag2_storage::StorageFilter filter;
++        filter.topics = {arg["--topic"]};
++        reader.set_filter(filter);
++        rclcpp::Serialization<sensor_msgs::msg::Image> serialization;
++
++        int n = 0;
++        double time_a = 0, time_b = 0, sum = 0, worst = 0;
++        size_t values = 0, over1 = 0, frames_over1 = 0;
++        std::vector<size_t> histogram(256, 0); // per value: |a - b| in levels
++        while (reader.has_next() && (frames == 0 || n < frames))
++        {
++            const auto bag_message = reader.read_next();
++            const rclcpp::SerializedMessage serialized(*bag_message->serialized_data);
++            sensor_msgs::msg::Image image;
++            serialization.deserialize_message(&serialized, &image);
++            const cv::Mat gray = cv_bridge::toCvCopy(image, "mono8")->image;
++            if (n == 0) // the first runs at this size: CUDA's set-up, TensorRT's engine (built, or from the cache)
++            {
++                a.warmUp(gray.rows, gray.cols);
++                b.warmUp(gray.rows, gray.cols);
++            }
++            auto t0 = std::chrono::steady_clock::now();
++            const cv::Mat map_a = a.infer(gray);
++            time_a += ms_since(t0);
++            t0 = std::chrono::steady_clock::now();
++            const cv::Mat map_b = b.infer(gray);
++            time_b += ms_since(t0);
++
++            cv::Mat diff;
++            cv::absdiff(map_a, map_b, diff); // CV_8UC3
++            const cv::Mat flat = diff.reshape(1);
++            double max_diff = 0;
++            cv::minMaxLoc(flat, nullptr, &max_diff);
++            worst = std::max(worst, max_diff);
++            const cv::Scalar s = cv::sum(diff);
++            sum += s[0] + s[1] + s[2];
++            values += flat.total();
++            const size_t over = static_cast<size_t>(cv::countNonZero(flat > 1));
++            over1 += over;
++            frames_over1 += over > 0;
++            for (int r = 0; r < flat.rows; ++r)
++            {
++                const uchar *p = flat.ptr<uchar>(r);
++                for (int c = 0; c < flat.cols; ++c)
++                    ++histogram[p[c]];
++            }
++            ++n;
++        }
++        if (n == 0)
++        {
++            std::fprintf(stderr, "let_net_check: no images of %s in %s\n", arg["--topic"].c_str(),
++                         arg["--bag"].c_str());
++            return 1;
++        }
++        std::printf("let_net_check: %d images of %s, %s vs %s%s\n", n, arg["--topic"].c_str(), arg["--a"].c_str(),
++                    arg["--b"].c_str(), arg["--a"] == "tensorrt" || arg["--b"] == "tensorrt"
++                                            ? (fp16 ? " (TensorRT FP16)" : " (TensorRT FP32)")
++                                            : "");
++        std::printf("  time per image: %s %.2f ms, %s %.2f ms\n", arg["--a"].c_str(), time_a / n, arg["--b"].c_str(),
++                    time_b / n);
++        std::printf("  map difference [8-bit levels]: mean %.4f, max %.0f; values off by more than 1 level: %.4f %% "
++                    "(%zu of %zu), in %zu of %d images\n",
++                    sum / values, worst, 100.0 * over1 / values, over1, values, frames_over1, n);
++        std::printf("  values off by: 0 %.3f %%, 1 %.3f %%, 2 %.4f %%, 3+ %.4f %%\n", 100.0 * histogram[0] / values,
++                    100.0 * histogram[1] / values, 100.0 * histogram[2] / values,
++                    100.0 * (values - histogram[0] - histogram[1] - histogram[2]) / values);
++    }
++    catch (const std::exception &e)
++    {
++        std::fprintf(stderr, "let_net_check: %s\n", e.what());
++        return 1;
++    }
++    return 0;
++}
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/let_vins_main.cpp b/VINS/VINS-Fusion/vins_estimator/src/let_vins_main.cpp
+index 20a0007..a2ac2b7 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/let_vins_main.cpp
++++ b/VINS/VINS-Fusion/vins_estimator/src/let_vins_main.cpp
+@@ -30,7 +30,11 @@
+ #include <mutex>
+ #include <cstdlib>
+ #include <rclcpp/rclcpp.hpp>
++#if __has_include(<cv_bridge/cv_bridge.hpp>) // Jazzy has only the .hpp, Humble only the .h
++#include <cv_bridge/cv_bridge.hpp>
++#else
+ #include <cv_bridge/cv_bridge.h>
++#endif
+ #include <sensor_msgs/msg/image.hpp>
+ #include <sensor_msgs/msg/imu.hpp>
+ #include <sensor_msgs/msg/point_cloud.hpp>
+diff --git a/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.h b/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.h
+index 35ad36b..987ece4 100644
+--- a/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.h
++++ b/VINS/VINS-Fusion/vins_estimator/src/utility/visualization.h
+@@ -18,7 +18,11 @@
+ #include <sensor_msgs/msg/point_cloud.hpp>
+ #include <sensor_msgs/msg/image.hpp>
+ #include <sensor_msgs/image_encodings.hpp>
++#if __has_include(<cv_bridge/cv_bridge.hpp>) // Jazzy has only the .hpp, Humble only the .h
++#include <cv_bridge/cv_bridge.hpp>
++#else
+ #include <cv_bridge/cv_bridge.h>
++#endif
+ #include <nav_msgs/msg/path.hpp>
+ #include <nav_msgs/msg/odometry.hpp>
+ #include <geometry_msgs/msg/point_stamped.hpp>

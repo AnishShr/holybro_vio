@@ -1,6 +1,6 @@
 %YAML:1.0 # need to specify the file type at the top!
 
-# OpenVINS v2.7 on the X650's D435i, live on the Jetson Orin Nano (CPU). Starts from the Jackal's stereo_vio settings
+# OpenVINS v2.7 on the X650's D435i, live on the Jetson Orin NX (CPU). Starts from the Jackal's stereo_vio settings
 # (vins_visual_inertial_odometry, config/openvins/: OpenVINS's rs_d455 + static calibration), with the changes for a
 # drone marked "holybro_vio". openvins_start.py copies this folder into the run's folder at each start,
 # writes kalibr_imucam_chain.yaml there from the camera (camera_info, /tf_static), sets the IMU topic in

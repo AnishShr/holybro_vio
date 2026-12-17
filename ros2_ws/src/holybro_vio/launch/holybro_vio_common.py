@@ -9,7 +9,7 @@ import time
 
 import yaml
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
-from launch.actions import ExecuteProcess, LogInfo, SetEnvironmentVariable, Shutdown
+from launch.actions import ExecuteProcess, LogInfo, SetEnvironmentVariable, Shutdown, UnsetEnvironmentVariable
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
@@ -19,7 +19,7 @@ SCHEMA = {
     "camera": {"namespace": str, "name": str, "parameters": dict},
     "openvins": {"camera": str, "template": str, "max_camera_queue": int, "publish_tf": bool},
     "letvins": {"camera": str, "template": str, "front_end": str, "let_device": str, "let_threads": int,
-                "max_image_queue": int, "publish_tf": bool},
+                "let_trt_fp16": bool, "let_trt_cache": str, "max_image_queue": int, "publish_tf": bool},
     "pose": {"topic": str, "period": NUMBER},
     "files": {"data_dir": str, "tmp_dir": str},
     "record": {"storage": str, "max_cache_size": int},
@@ -94,9 +94,11 @@ def load(context):
         if cfg[vio]["camera"] not in STREAMS:
             raise RuntimeError("%s: %s camera %s: stereo or infra1" % (path, vio, cfg[vio]["camera"]))
     lv = cfg["letvins"]
-    if lv["front_end"] not in ("let", "klt") or lv["let_device"] not in ("cuda", "cpu"):
-        raise RuntimeError("%s: letvins front_end %s, let_device %s: front_end let or klt, let_device cuda or cpu"
-                           % (path, lv["front_end"], lv["let_device"]))
+    if lv["front_end"] not in ("let", "klt") or lv["let_device"] not in ("cuda", "tensorrt", "cpu"):
+        raise RuntimeError("%s: letvins front_end %s, let_device %s: front_end let or klt, let_device cuda, tensorrt "
+                           "or cpu" % (path, lv["front_end"], lv["let_device"]))
+    if not lv["let_trt_cache"]:
+        raise RuntimeError("%s: letvins let_trt_cache: a folder (TensorRT's engine cache)" % path)
     if lv["let_threads"] < 0 or lv["max_image_queue"] < 0 or cfg["openvins"]["max_camera_queue"] < 0:
         raise RuntimeError("%s: letvins let_threads, max_image_queue and openvins max_camera_queue: 0 or more" % path)
     if cfg["pose"]["period"] <= 0:
@@ -161,12 +163,20 @@ def camera_prefix(cfg):
 
 
 def dds(cfg, who):
-    """Actions setting ROS_DOMAIN_ID / ROS_LOCALHOST_ONLY for every process started after them, and a log line"""
-    domain, local = str(cfg["dds"]["domain_id"]), "1" if cfg["dds"]["localhost_only"] else "0"
-    return [SetEnvironmentVariable("ROS_DOMAIN_ID", domain), SetEnvironmentVariable("ROS_LOCALHOST_ONLY", local),
-            LogInfo(msg="[%s] ROS_DOMAIN_ID %s, ROS_LOCALHOST_ONLY %s. To look at the topics from another shell: "
-                        "export ROS_DOMAIN_ID=%s ROS_LOCALHOST_ONLY=%s; ros2 daemon stop"
-                        % (who, domain, local, domain, local))]
+    """Actions setting the DDS environment for every process started after them, and a log line: ROS_DOMAIN_ID, and
+    dds.localhost_only as the sourced ROS 2 (ROS_DISTRO) reads it: Humble ROS_LOCALHOST_ONLY 1 / 0; Jazzy
+    ROS_AUTOMATIC_DISCOVERY_RANGE LOCALHOST / SUBNET, with ROS_LOCALHOST_ONLY unset (deprecated there: 1 would
+    override the range and warn)"""
+    domain, local = str(cfg["dds"]["domain_id"]), cfg["dds"]["localhost_only"]
+    if os.environ.get("ROS_DISTRO") == "humble":
+        env, unset = [("ROS_LOCALHOST_ONLY", "1" if local else "0")], []
+    else:
+        env, unset = [("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST" if local else "SUBNET")], ["ROS_LOCALHOST_ONLY"]
+    env = [("ROS_DOMAIN_ID", domain)] + env
+    shell = "%sexport %s" % ("".join("unset %s; " % u for u in unset), " ".join("%s=%s" % kv for kv in env))
+    return ([SetEnvironmentVariable(k, v) for k, v in env] + [UnsetEnvironmentVariable(u) for u in unset] +
+            [LogInfo(msg="[%s] %s. To look at the topics from another shell: %s; ros2 daemon stop"
+                         % (who, ", ".join("%s %s" % kv for kv in env), shell))])
 
 
 def flag(context, name):
@@ -225,7 +235,8 @@ def letvins(cfg, run_dir, source):
         package="holybro_vio", executable="letvins_start.py", name="let_vins_estimator",
         arguments=["--template", resolve(lv["template"]), "--run-dir", run_dir, "--camera", lv["camera"],
                    "--camera-prefix", camera_prefix(cfg), "--source", source, "--front-end", lv["front_end"],
-                   "--let-device", lv["let_device"], "--let-threads", str(lv["let_threads"])],
+                   "--let-device", lv["let_device"], "--let-threads", str(lv["let_threads"]),
+                   "--let-trt-fp16", str(lv["let_trt_fp16"]).lower(), "--let-trt-cache", lv["let_trt_cache"]],
         parameters=[{"max_image_queue": lv["max_image_queue"], "publish_tf": lv["publish_tf"], "publish_path": False,
                      "imu_reliable": False, "image_reliable": True}],
         output="screen", emulate_tty=True, on_exit=Shutdown(reason="LET-VINS has ended"))
@@ -346,9 +357,12 @@ def input_topics(cfg, vio):
 
 
 def bag_record(cfg, bag_dir, topics):
+    """ros2 bag record of topics into bag_dir. Jazzy takes the topics after --topics (positional ones are deprecated
+    there); Humble has no --topics"""
+    listed = topics if os.environ.get("ROS_DISTRO") == "humble" else ["--topics"] + topics
     return ExecuteProcess(
         cmd=["ros2", "bag", "record", "-s", cfg["record"]["storage"], "--max-cache-size",
-             str(cfg["record"]["max_cache_size"]), "-o", bag_dir] + topics,
+             str(cfg["record"]["max_cache_size"]), "-o", bag_dir] + listed,
         name="bag_record", output="screen")
 
 

@@ -4,8 +4,8 @@
   <name>holybro_vio</name>
   <version>0.1.0</version>
   <description>
-    OpenVINS or LET-VINS live on a drone's companion computer (branch jetson_x650: the Holybro X650's Jetson Orin
-    Nano, ROS 2 Humble) with a RealSense D435i: the camera driver, the estimator (config written from the camera's
+    OpenVINS or LET-VINS live on a drone's companion computer (branch jetson_jazzy: the Holybro X650's Jetson Orin
+    NX, ROS 2 Jazzy; Humble too) with a RealSense D435i: the camera driver, the estimator (config written from the camera's
     calibration at each start), the VIO camera pose with a status line, and a bag of the poses (optionally of the
     input too); replays of recorded runs through either estimator; PX4's local position or the mocap as ground
     truth; a GNSS (the UM982 RTK on USB, or any GNSS topic) as gps_msgs/GPSFix on one topic.
