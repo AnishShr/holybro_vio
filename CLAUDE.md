@@ -2,9 +2,10 @@
 
 Branch `jetson_humble` of holybro_vio (from `jetson_jazzy` at ddcf912, 2026-12-17; jetson_jazzy came from
 `jetson_x650` at 1cefeeb). The user's Jetson is an Orin NX on JetPack 7.2.2 (Ubuntu 24.04, no reflash); the user chose
-ROS 2 Humble in a container there (`~/jetson_humble_docker`, not in this repository: image `jetson_humble`, JetPack's
-CUDA/cuDNN/TensorRT bind-mounted at their paths; the folder is the container's home, so ~ there =
-~/jetson_humble_docker on the Jetson and the repo is ~/holybro_vio inside). Priority (the user, 2026-12-17): the Orin NX;
+ROS 2 Humble in a container there (`docker/jetson`, moved into the branch from ~/jetson_humble_docker at the user's
+request: image `jetson_humble`, JetPack's CUDA/cuDNN/TensorRT bind-mounted at their paths by the generated
+compose.override.yaml; the repo is ~/holybro_vio on the Jetson and in the container; the home is the volume
+jetson_humble_home, like docker/'s holybro_vio_home). Priority (the user, 2026-12-17): the Orin NX;
 the Orin Nano (JetPack 6) later, expected to need minor changes only. VIO and PX4 offboard tests on board the **Holybro
 X650 with the Pixhawk Jetson Baseboard** (Pixhawk 6X + Jetson Orin NX, joined by the baseboard's Ethernet switch) and
 a front RealSense D435i.
@@ -19,7 +20,7 @@ working.
 
 ## Status (2026-12-17)
 
-jetson_humble (2026-12-17): the container passes ~/jetson_humble_docker's checks on the Orin NX (GPU, cuDNN,
+jetson_humble (2026-12-17): the container passed jetson_humble.py's checks on the Orin NX (GPU, cuDNN,
 TensorRT 11.4.1 trtexec, ROS, D435i infra + IMU via RSUSB librealsense); this repo not built there yet (the user is
 about to, after the push). Nothing has run on the X650. jetson_jazzy (2026-12-17, committed ddcf912 locally): built and replayed natively on the
 laptop's Jazzy (x86-64, Ubuntu 24.04: Ceres 2.1 from the ceres step, ORT 1.29.1's x64 CUDA 13 release, TensorRT 10.16
@@ -76,7 +77,7 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
   /usr/bin, no --fp16: strongly typed only). Everything runs in the `jetson_humble` container (Ubuntu 22.04, Humble,
   OpenCV 4.5, apt Ceres 2.0, CMake 3.31 at /opt/cmake off PATH, realsense2_camera 4.59.2 on librealsense 2.59.2 RSUSB
   from source in /opt/realsense_ws: JP 7.2.2's kernel has CONFIG_HID_SENSOR_HUB unset, so ROS's V4L librealsense gets
-  no IMU). The image installs setup.yaml's apt list itself (~/jetson_humble_docker/Dockerfile: keep them in step);
+  no IMU). The image installs setup.yaml's apt list itself (docker/jetson/Dockerfile: keep them in step);
   `check` counts a ros-{distro}-X entry as there when ament finds X built from source. Ceres 2.1.0 from source
   (`ceres` step, `~/ceres`) on every setup: 24.04's apt Ceres 2.2 removed `LocalParameterization`, which ov_init and
   VINS-Fusion use; DENSE_SCHUR only, so no SuiteSparse/LAPACK/CUDA; `build` passes `-DCeres_DIR` and
@@ -249,7 +250,11 @@ logs (`~/PX4-Autopilot/build/px4_sitl_default/rootfs/log/<date>/*.ulg`) copied t
   named QoS enums, even after Humble's reindex), so it copies the sqlite3 files with the QoS in Humble's numeric form
   (topics table + a v5 metadata.yaml); Python sqlite3 + PyYAML only. Checked: a hover_1 re-recorded by Jazzy, converted,
   replayed through both estimators in vio_humble.
-- `docker/`: the x86 Humble image (Humble also on jetson_jazzy).
+- `docker/`: the x86 Humble image (Humble also on jetson_jazzy). `docker/jetson/`: the Jetson's container
+  (Dockerfile, compose.yaml, jetson_humble.py + .yaml: mounts/host/smoke on the Jetson, deps/gpu/tensorrt/ros/realsense
+  in the container; smoke.root ../.. mounts the repo at /w; tensorrt.model is the package's model;
+  compose.override.yaml and logs/ are per-Jetson, gitignored). The container's README was merged into README.md
+  ("The Jetson (once)").
 - `data/` (runs and bags) is not in git.
 
 ## Conventions
@@ -311,4 +316,7 @@ git -C ros2_ws/src/LET-NET2 apply --check ../holybro_vio/patches/letvins_ros2.pa
 # letvins_jetson.patch, then letvins_jetson_jazzy.patch, apply on top of it (check on a copy with the earlier ones
 # applied)
 docker build --check -f docker/Dockerfile . && docker compose -f docker/compose.yaml config --quiet
+python3 -m py_compile docker/jetson/jetson_humble.py
+docker build --check --platform linux/arm64 docker/jetson && docker compose -f docker/jetson/compose.yaml config --quiet
+(cd docker/jetson && ./jetson_humble.py --config jetson_humble.yaml --dry-run mounts host)   # on the laptop: no JetPack
 ```

@@ -1,12 +1,12 @@
 # setup_workspace.py: what it checks, patches, copies and builds. Every key is required; paths are relative to this
 # file. Branch jetson_humble: the companion is a Jetson Orin NX on JetPack 7.2.2 (Ubuntu 24.04, CUDA 13.2, cuDNN 9.20,
-# TensorRT 11.4), and all of this runs in a ROS 2 Humble container there (Ubuntu 22.04; ~/jetson_humble_docker, the
-# jetson_humble image, with JetPack's CUDA, cuDNN and TensorRT mounted in). That folder is the container's home, so ~
-# below is ~/jetson_humble_docker on the Jetson and this repository is ~/jetson_humble_docker/holybro_vio. The same
-# file serves the x86 Docker image (docker/, Humble too) and a native Jazzy: the ROS 2 in use is the one of `ros` that
-# is installed, and {distro} in the apt list stands for its name. It needs internet for the setup (the Ceres and ONNX
-# Runtime clones, the uXRCE-DDS agent's build fetches Fast-DDS). The sources are prepared on the Jetson (a clone of
-# this repository in ~/jetson_humble_docker/holybro_vio, sources run in the container), or on the laptop and copied
+# TensorRT 11.4), and all of this runs in a ROS 2 Humble container there (Ubuntu 22.04; docker/jetson, the
+# jetson_humble image, with JetPack's CUDA, cuDNN and TensorRT mounted in). The repository is ~/holybro_vio on the
+# Jetson and in the container; ~ below is the container's home, the volume jetson_humble_home (kept across
+# containers). The same file serves the x86 Docker image (docker/, Humble too) and a native Jazzy: the ROS 2 in use is
+# the one of `ros` that is installed, and {distro} in the apt list stands for its name. It needs internet for the
+# setup (the Ceres and ONNX Runtime clones, the uXRCE-DDS agent's build fetches Fast-DDS). The sources are prepared on
+# the Jetson (a clone of this repository in ~/holybro_vio, sources run in the container), or on the laptop and copied
 # over (sync); the rest runs in the container:
 #   Jetson:  ./setup_workspace.py --config setup.yaml [--dry-run] sources check ceres onnxruntime agent build
 #   or laptop: ... sources sync, then Jetson: ... check ceres onnxruntime agent build
@@ -20,7 +20,7 @@ ros:
   jazzy: /opt/ros/jazzy              # a native Jazzy (Ubuntu 24.04)
 
 # Ubuntu + ROS 2 packages the build and the launch files need (check lists the missing ones; it runs no sudo). The
-# Jetson's container has them all (jetson_humble_docker's Dockerfile installs this list). A ros-{distro}-<name> entry
+# Jetson's container has them all (docker/jetson/Dockerfile installs this list: keep the two in step). A ros-{distro}-<name> entry
 # also counts as there when ROS finds the package <name> built from source: the container's realsense2_camera is
 # (RSUSB librealsense: JetPack 7.2's kernel has no HID sensor drivers, so apt's would get no IMU). Keep Ubuntu's
 # OpenCV (4.5 on 22.04, 4.6 on 24.04: what ros-{distro}-cv-bridge is built against): check warns if another
@@ -157,8 +157,8 @@ agent:
 companion:
   ssh: SET-ME                        # the Jetson: user@address on the network the laptop shares with it (its Wi-Fi).
                                      # sync refuses to run until this is set
-  path: jetson_humble_docker/holybro_vio  # the repository there, relative to its home: in the container's home
-                                     # (~/holybro_vio inside; holybro_vio.yaml files.data_dir)
+  path: holybro_vio                  # the repository there, relative to its home (holybro_vio.yaml files.data_dir;
+                                     # the container mounts it at ~/holybro_vio)
   exclude:
     - .git
     - ros2_ws/build/

@@ -3,7 +3,7 @@
 Branch `jetson_humble` (from `jetson_jazzy`, which runs ROS 2 Jazzy natively on the same Jetson; `jetson_x650` is for
 JetPack 6). Visual-inertial odometry on board the Holybro X650 development kit with the Pixhawk Jetson Baseboard: a
 Pixhawk 6X and a Jetson on one board, joined by an internal Ethernet switch. The Jetson here is an Orin NX on JetPack
-7.2.2 (Ubuntu 24.04), and ROS 2 Humble runs there in a container (`~/jetson_humble_docker`, "The Jetson (once)") that
+7.2.2 (Ubuntu 24.04), and ROS 2 Humble runs there in a container (`docker/jetson`, "The Jetson (once)") that
 uses the Jetson's own CUDA, cuDNN and TensorRT. The front RealSense D435i is on the Jetson's USB 3; its two infrared
 images and its IMU are used. On the Jetson, in that container, it runs:
 
@@ -99,51 +99,67 @@ the laptop (Jazzy natively, Humble in a container), including LET-NET2 on Tensor
   `plot_vio_gt.py`, `bag_for_humble.py` (a bag recorded by Jazzy, for Humble; this branch's Jetson records Humble
   bags).
 - `docker/`: a Humble image to build and replay off the Jetson, on an x86 computer with an NVIDIA GPU ("Docker"). The
-  same sources build on Humble and Jazzy. The Jetson's container is not here: `~/jetson_humble_docker` ("The Jetson
-  (once)").
+  same sources build on Humble and Jazzy.
+- `docker/jetson/`: the Jetson's container: its Dockerfile, compose file and `jetson_humble.py` (its setup and
+  checks) ("The Jetson (once)").
 - `data/` (runs, bags) is not in git.
 
 ## The Jetson (once)
 
-ROS 2 Humble runs on the Jetson in a container: the image `jetson_humble`, from the folder `~/jetson_humble_docker`
-(its own README; it isn't part of this repository). The image brings Ubuntu 22.04 with Humble, OpenCV 4.5, Ceres 2.0,
-the D435i's driver and CMake 3.31. CUDA, cuDNN and TensorRT are the Jetson's own, JetPack's, mounted into it at their
-usual paths. That folder is the container's home: `~` in the container is `~/jetson_humble_docker` on the Jetson, this
-repository is `~/holybro_vio` in the container, and what the setup builds (ONNX Runtime, Ceres, the agent), the runs
-and TensorRT's engines stay in that folder when the container goes.
+ROS 2 Humble runs on the Jetson in a container: `docker/jetson`, image `jetson_humble`. The image brings Ubuntu 22.04
+with Humble, OpenCV 4.5, Ceres 2.0, the D435i's driver (built from source, below) and CMake 3.31. It has no CUDA,
+cuDNN or TensorRT: the container uses the Jetson's own, JetPack's, mounted read only at their usual paths by
+`docker/jetson/compose.override.yaml`, which `jetson_humble.py mounts` writes on the Jetson (not in git; `docker
+compose` reads it with `compose.yaml` by itself). The GPU driver comes in through the NVIDIA runtime. So nothing that
+needs CUDA is built into the image: ONNX Runtime and the workspace are built in the container, against JetPack's
+libraries.
+
+**Why this works.** NVIDIA builds these libraries for older Linux systems. On the Jetson (JetPack 7.2.2: CUDA 13.2,
+cuDNN 9.20, TensorRT 11.4), `mounts` found that the newest versions they need are glibc 2.34, libstdc++ GLIBCXX 3.4.30
+and CXXABI 1.3.13 (all from libnvinfer), and Ubuntu 22.04 has 2.35, 3.4.30 and 1.3.13.
+
+The repository is `~/holybro_vio`, on the Jetson and in the container (mounted). The container's home is the Docker
+volume `jetson_humble_home`: what the setup builds outside the workspace (`~/ceres`, `~/onnxruntime`, which takes
+hours, `~/microxrcedds_agent`), `~/.ros` and TensorRT's engines (`~/.cache`) stay there when the container goes. The
+workspace build and the runs stay in the repository (`ros2_ws/`, `data/`). `docker volume rm jetson_humble_home`
+starts the home over.
+
+| `docker/jetson/` | |
+|---|---|
+| `Dockerfile` | `ros:humble-ros-base` (arm64), plus setup.yaml's apt list (keep the two in step); librealsense 2.59.2 with its RSUSB backend and `realsense2_camera` 4.59.2 against it in `/opt/realsense_ws`; CMake 3.31 in `/opt/cmake` (not on `PATH`) |
+| `compose.yaml` | The GPU (`runtime: nvidia`), the Jetson's network and shared memory, devices, the udev rules, `ROS_DOMAIN_ID=10`, the repository at `~/holybro_vio`, the home volume |
+| `jetson_humble.py` + `jetson_humble.yaml` | The container's setup and checks (below). Every setting is in the YAML; `--dry-run` writes and starts nothing |
+| `checks/gpu_check.cu` | Runs a CUDA kernel, a cuBLAS SGEMM and a cuDNN ReLU on the GPU, and checks each result |
 
 1. **JetPack 7.2.2** (L4T r39.2: Ubuntu 24.04, CUDA 13.2, cuDNN 9.20, TensorRT 11.4), as it is on the Jetson
-   (`cat /etc/nv_tegra_release` says R39), with `nvidia-jetpack` installed: the container takes CUDA's compiler and
-   cuDNN's and TensorRT's headers and libraries from it. Highest power mode: `sudo nvpmodel -q` shows it,
+   (`cat /etc/nv_tegra_release` says R39), with `sudo apt install nvidia-jetpack`: the container takes CUDA's compiler,
+   cuDNN's and TensorRT's headers and libraries and `trtexec` from it. ONNX Runtime's build also needs TensorRT's
+   plugin headers (`libnvinfer-headers-plugin-dev`, part of it). Highest power mode: `sudo nvpmodel -q` shows it,
    `sudo nvpmodel -m 0` sets MAXN.
-2. **The container**: `~/jetson_humble_docker/README.md`, in its order: Docker with the NVIDIA runtime, the RealSense
-   udev rules, `./jetson_humble.py --config jetson_humble.yaml mounts host smoke`, `docker compose build`, then in the
-   container `deps gpu tensorrt ros realsense`. Go on only when they all pass (on the Orin NX they do: "What has been
-   checked").
-3. **Shells in the container.** On the Jetson's host, in tmux (5.): the first window starts the container, the others
-   join it:
+2. **Docker with the nvidia runtime**, on the Jetson: `docker info | grep -i runtimes` must list `nvidia`. If Docker
+   isn't there, install Docker's own packages (`docker-ce docker-ce-cli containerd.io docker-buildx-plugin
+   docker-compose-plugin`, from Docker's apt repository); Ubuntu's `docker-compose-v2` clashes with Docker's
+   `docker-compose-plugin` when that is installed. Then `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl
+   restart docker`, and your user into the `docker` group: `sudo usermod -aG docker $USER`, then log in again. Also
+   `sudo apt install python3-yaml git` (`jetson_humble.py` runs on the Jetson itself too).
+3. **The RealSense udev rules**, on the Jetson (the container reads them from there). Without them only root can open
+   the D435i:
 
    ```bash
-   cd ~/jetson_humble_docker
-   docker compose run --rm --user "$(id -u):$(id -g)" --name jetson_humble jetson_humble   # the first window
-   docker exec -it --user "$(id -u):$(id -g)" jetson_humble bash                           # every other window
+   sudo curl -fsSL https://raw.githubusercontent.com/IntelRealSense/librealsense/master/config/99-realsense-libusb.rules \
+        -o /etc/udev/rules.d/99-realsense-libusb.rules
+   sudo udevadm control --reload-rules && sudo udevadm trigger      # then replug the camera
    ```
 
-   Every shell has Humble and the camera driver sourced, and `ROS_DOMAIN_ID` 10. The container goes when its first
-   shell exits (`--rm`): close that one last. `--user`: what it writes stays yours (without it the shell is root, and
-   git refuses the repository). It uses the Jetson's network and shared memory, so PX4's agent, the laptop and the
-   mocap see its topics as the Jetson's. From here on, **"on the Jetson" means in such a shell**, unless it says the
-   Jetson's host (tmux, `nvpmodel`, swap, udev rules, `tegrastats`).
-4. **Memory and swap** (the Jetson's host): `free -h` (the Orin NX has 16 GB or 8 GB; the container shares it).
-   setup.yaml's job counts are for 16 GB (`--parallel 4` in `onnxruntime.build_args`, `ceres.jobs` 4, `agent.jobs` 4,
-   `colcon.jobs` 4). On 8 GB use `--parallel 2`, `colcon.jobs` 3. Add swap before the ONNX Runtime build (8 GB; 16 GB
-   on the 8 GB module):
+4. **Memory and swap**: `free -h` (the Orin NX has 16 GB or 8 GB; the container shares it). setup.yaml's job counts
+   are for 16 GB (`--parallel 4` in `onnxruntime.build_args`, `ceres.jobs` 4, `agent.jobs` 4, `colcon.jobs` 4). On
+   8 GB use `--parallel 2`, `colcon.jobs` 3. Add swap before the ONNX Runtime build (8 GB; 16 GB on the 8 GB module):
    `sudo fallocate -l 8G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile`.
    A `Killed signal terminated program cc1plus` (or nvcc's) in a build is the memory: fewer jobs, more swap.
 5. **The laptop and the Jetson.** The laptop reaches the Jetson by ssh, over a network they share (the Jetson's
-   Wi-Fi, or a cable on the bench): `ssh <user>@<jetson>` below. The Jetson needs internet for the setup (the clones,
-   the ONNX Runtime and agent builds). Builds and runs go inside **tmux** on the Jetson's host, a container shell in
-   each window, so a dropped connection only ends the ssh session, not the container, the build or the run:
+   Wi-Fi, or a cable on the bench): `ssh <user>@<jetson>` below. The Jetson needs internet for the setup (the image,
+   the clones, the ONNX Runtime and agent builds). Builds and runs go inside **tmux** on the Jetson, a container shell
+   in each window, so a dropped connection only ends the ssh session, not the container, the build or the run:
 
    | to | do |
    |---|---|
@@ -154,16 +170,64 @@ and TensorRT's engines stay in that folder when the container goes.
    | switch windows | Ctrl-b, then n |
    | scroll back | Ctrl-b, then [ ; arrow keys or PgUp; q to stop |
 
-6. **The repository and the build.** The repository goes into the container's home, on the Jetson's host:
+6. **The repository**, on the Jetson: `git clone -b jetson_humble https://github.com/AnishShr/holybro_vio.git
+   ~/holybro_vio`. Later changes: `git -C ~/holybro_vio pull`.
+7. **The container, checked step by step.** On the Jetson, in tmux:
 
    ```bash
-   git clone -b jetson_humble https://github.com/AnishShr/holybro_vio.git ~/jetson_humble_docker/holybro_vio
+   cd ~/holybro_vio/docker/jetson
+   ./jetson_humble.py --config jetson_humble.yaml mounts host smoke     # before building anything
+   docker compose build                                                  # ~30 min the first time
+   docker compose run --rm --user "$(id -u):$(id -g)" --name jetson_humble jetson_humble
+   # now in the container, in ~/holybro_vio; the D435i plugged in
+   cd docker/jetson && ./jetson_humble.py --config jetson_humble.yaml deps gpu tensorrt ros realsense
    ```
 
-   Then in the container (3.), inside tmux, as the builds take hours:
+   | step | where | what it shows |
+   |---|---|---|
+   | `mounts` | Jetson | Which JetPack files the container gets, and that none needs a newer glibc or libstdc++ than Ubuntu 22.04 has; writes `compose.override.yaml` |
+   | `host` | Jetson | JetPack, the driver's CUDA vs the toolkit's, Docker with the nvidia runtime, the free disk, the udev rules |
+   | `smoke` | Jetson, in the base image | JetPack's CUDA (a kernel, cuBLAS, cuDNN) and TensorRT run in Ubuntu 22.04, before the build (pulls `ros:humble-ros-base`, ~250 MB; the repository mounted read only) |
+   | `deps` | container | ROS 2 Humble, Ceres, OpenCV, `realsense2_camera` and the other packages and Python modules are there |
+   | `gpu` | container | The same GPU check, in the built image |
+   | `tensorrt` | container | TensorRT builds an LET-NET2 engine at 640x360 (the package's model) and times it. FP32 only: TensorRT 11 takes the precision from the model |
+   | `ros` | container | DDS works between processes: `ros2 topic echo` receives what the script publishes |
+   | `realsense` | container | The D435i with this branch's camera settings: both infrared streams at about 15 Hz and the IMU at about 200 Hz |
+
+   Each step ends PASS, WARN or FAIL, then a summary. The full output of every program the steps run is in
+   `docker/jetson/logs/`. After a JetPack update, run `mounts` again (the file names carry version numbers), then start
+   a new container. To check the network to the laptop too: `ros.hold` 60 in `jetson_humble.yaml`, the `ros` step
+   again, and on the laptop (domain 10, the drone's DDS profile: "DDS") `ros2 topic echo /jetson_humble_check`.
+   If one fails:
+   - `mounts`: "... need a newer glibc or libstdc++ than Ubuntu 22.04's": JetPack's libraries can't be used from a
+     Humble container (the fallback is branch `jetson_jazzy`: Jazzy natively). "none of ... is installed": step 1.
+   - `smoke`: "no /usr/bin/trtexec": find it with `dpkg -L libnvinfer-bin`, set `tensorrt.trtexec` and its folder in
+     `mounts.prefixes`, then `mounts` again.
+   - `smoke` or `gpu`: `gpu_check` fails with a CUDA error, or `nvcc` can't find a header or library: the logs
+     (`smoke_gpu_check.log`, `gpu_nvcc.log`).
+   - `gpu` or `tensorrt`: "isn't mounted": `compose.override.yaml` was missing when the container started: `mounts`
+     on the Jetson, then a new container.
+   - `realsense`: "nothing on /camera/imu" but the images arrive: the driver isn't the image's RSUSB build (below).
+     `ldd $(ros2 pkg prefix realsense2_camera)/lib/librealsense2_camera.so | grep realsense2` should point to
+     `/usr/local/lib`. "No RealSense devices" in `logs/realsense_driver.log`: the udev rules (3.), the USB cable and
+     port (USB 3), `lsusb`.
+8. **Shells in the container.** The first window starts it (`docker compose run ...` in `~/holybro_vio/docker/jetson`,
+   as above), the others join it:
 
    ```bash
-   cd ~/holybro_vio
+   docker exec -it --user "$(id -u):$(id -g)" jetson_humble bash
+   ```
+
+   Every shell has Humble and the camera driver sourced, and `ROS_DOMAIN_ID` 10, and starts in `~/holybro_vio`. The
+   container goes when its first shell exits (`--rm`): close that one last. `--user`: what it writes stays yours
+   (without it the shell is root, and git refuses the repository). It uses the Jetson's network and shared memory, so
+   PX4's agent, the laptop and the mocap see its topics as the Jetson's. From here on, **"on the Jetson" means in such
+   a shell**, unless it says the Jetson's host (tmux, `docker`, `nvpmodel`, swap, udev rules, `tegrastats`). After a
+   change to `docker/jetson/Dockerfile` (a `git pull` that brings one), `docker compose build` again on the host:
+   only the layers from the change on are rebuilt.
+9. **The workspace**, in the container (inside tmux: the builds take hours):
+
+   ```bash
    ./setup_workspace.py --config setup.yaml sources   # submodules, patches, the LET-NET2 model
    ./setup_workspace.py --config setup.yaml check     # what is missing; CUDA, cuDNN, TensorRT, the camera driver
    ./setup_workspace.py --config setup.yaml ceres onnxruntime agent build
@@ -177,16 +241,17 @@ and TensorRT's engines stay in that folder when the container goes.
      modules it can't import, the RealSense udev rules, OpenCV's version, CUDA, cuDNN and TensorRT, whether Ceres,
      ONNX Runtime and the agent are installed, and the memory, swap and cores. In the container everything is there:
      `realsense2_camera: built from source (/opt/realsense_ws/...)`, the Jetson's udev rules (mounted), CUDA 13.2,
-     cuDNN 9.20 and TensorRT 11.4 (JetPack's, mounted). A missing package there means the image is older than
-     `~/jetson_humble_docker/Dockerfile`: `docker compose build` again on the host.
+     cuDNN 9.20 and TensorRT 11.4 (JetPack's, mounted). A missing package means the image is older than
+     `docker/jetson/Dockerfile`: `docker compose build` again on the host. `WARNING: the onnxruntime step needs ...`
+     names the JetPack packages to install on the host (then `mounts` and a new container).
    - **`ceres`** (once, ~15 min) builds Ceres 2.1.0 into `~/ceres`, without CUDA, LAPACK or SuiteSparse (the
      estimators solve with DENSE_SCHUR). The image has Ubuntu 22.04's 2.0 too, which would do; `build` uses 2.1
      (`-DCeres_DIR`), the version of every setup of this branch, and the programs find `libceres.so.3` by their RPATH.
    - **`onnxruntime`** (once, hours, ~10 GB in `~/onnxruntime_src`) builds ONNX Runtime v1.29.1 with its CUDA and
      TensorRT providers for the Orin's GPU (sm_87) into `~/onnxruntime`, against JetPack's CUDA 13.2, cuDNN 9.20 and
      TensorRT 11.4 as mounted in the container, with the image's CMake (`/opt/cmake`: ONNX Runtime needs 3.28 or newer,
-     Ubuntu 22.04's is 3.22), without ROS's environment. There is no published C++ build of it for the Jetson; versions
-     before 1.24.4 don't build with CUDA 13.
+     Ubuntu 22.04's is 3.22), without ROS's environment. It first checks every header and library it needs. There is
+     no published C++ build of it for the Jetson; versions before 1.24.4 don't build with CUDA 13.
    - **`agent`** (once, ~30 min) builds PX4's uXRCE-DDS agent with its own Fast-DDS into `~/microxrcedds_agent`. It
      isn't built in the colcon workspace, so it brings the Fast-DDS and Fast-CDR v2.4.3 was released with (Humble's
      Fast-CDR is 1.0, too old for it).
@@ -195,22 +260,21 @@ and TensorRT's engines stay in that folder when the container goes.
      `[setup] built; in each terminal: source .../install/setup.bash`. Any other error: copy the first error message
      (scroll back in tmux) and stop there.
    - Detach from tmux during the builds (Ctrl-b, then d) and come back with `tmux attach -t <name>`. `ceres`,
-     `onnxruntime` and `agent` skip once installed. Each step has `--dry-run`.
+     `onnxruntime` and `agent` skip once installed (in the home volume). Each step has `--dry-run`.
    - A rebuild is needed after changes to a submodule or a patch, and after a new file in the package (a new script,
      launch or config file) or a change to its `CMakeLists.txt`. Edits to existing launch, config and script files
      need none (`--symlink-install`).
    - Or prepare the sources on the laptop and copy them over: set `companion.ssh` in setup.yaml to `<user>@<jetson>`,
      then `./setup_workspace.py --config setup.yaml sources sync` on the laptop and `check ceres onnxruntime agent
-     build` in the container. `sync` rsyncs the repository into `~/jetson_humble_docker/holybro_vio` on the Jetson
-     (`companion.path`) without `.git`, OpenVINS's data and docs and LET-NET2's unbuilt parts, and leaves the Jetson's
-     `build/`, `install/`, `log/` and `data/` alone; it overwrites edits made on the Jetson.
+     build` in the container. `sync` rsyncs the repository into `~/holybro_vio` on the Jetson without `.git`,
+     OpenVINS's data and docs and LET-NET2's unbuilt parts, and leaves the Jetson's `build/`, `install/`, `log/` and
+     `data/` alone; it overwrites edits made on the Jetson (and `git pull` there no longer works: no `.git`).
 
-7. **RealSense**: the container's `realsense2_camera` (4.59.2) runs on librealsense 2.59.2 built with its RSUSB
-   backend, which reads the camera's images and IMU over USB. ROS's apt librealsense reads the IMU through the
-   kernel's HID sensor drivers, and JetPack 7.2.2's kernel has none (`CONFIG_HID_SENSOR_HUB is not set`): with it the
-   images come but the IMU never does. The udev rules go on the Jetson's host (`~/jetson_humble_docker/README.md`);
-   without them the driver gets `Permission denied`. `jetson_humble.py ... realsense` has already checked infra1,
-   infra2 and the IMU with this branch's camera settings.
+10. **RealSense**: the container's `realsense2_camera` (4.59.2) runs on librealsense 2.59.2 built with its RSUSB
+    backend, which reads the camera's images and IMU over USB. ROS's apt librealsense reads the IMU through the
+    kernel's HID sensor drivers, and JetPack 7.2.2's kernel has none (`CONFIG_HID_SENSOR_HUB is not set`): with it
+    the images come but the IMU never does. The `realsense` check (7.) has already run the driver with this branch's
+    camera settings.
 
 ## PX4 (Pixhawk 6X)
 
@@ -1228,8 +1292,8 @@ ros2 launch holybro_vio replay.launch.py bag:=~/holybro_vio/data/flight_1 vio:=l
 - `check` says `CUDA NOT found, cuDNN NOT found, TensorRT NOT found` and warns about the RealSense udev rules:
   expected here. The image has CUDA's and cuDNN's runtime libraries, which ONNX Runtime needs; nvcc and the headers
   are only for building ONNX Runtime (the onnxruntime step), which the image doesn't need.
-- x86 only. The Jetson's container is another image (`~/jetson_humble_docker`): arm64, with JetPack's CUDA, cuDNN
-  and TensorRT mounted instead of its own.
+- x86 only. The Jetson's container is another image (`docker/jetson`): arm64, with JetPack's CUDA, cuDNN and
+  TensorRT mounted instead of its own.
 
 ## Offboard tests in SITL (x86, the Docker image)
 
@@ -1423,8 +1487,8 @@ pose (when the bag received it minus its stamp) and the gaps between poses.
 - `cpu`: no GPU, to tell whether the GPU is the problem.
 
 TensorRT builds the engine at LET-NET2's first run (the warm-up, before `subscribed:`) and keeps it in
-`let_trt_cache` (`~/.cache/holybro_vio/tensorrt`, made if missing: in the container that is
-`~/jetson_humble_docker/.cache/...` on the Jetson, kept); later starts load it from there. The first start
+`let_trt_cache` (`~/.cache/holybro_vio/tensorrt`, made if missing: in the container's home volume, kept); later
+starts load it from there. The first start
 prints `[TensorRT EP] Could not read timing cache ... A new timing cache will be generated`: expected. On the laptop
 the build took 3.2 s and a start from the cache 13 ms; on the Orin the build will be slower (not measured yet). An
 engine is for one TensorRT version and one GPU: delete the folder after a JetPack update.
@@ -1539,8 +1603,8 @@ parameters); and `let_net_check`, which compares LET-NET2's maps from two provid
 
 ## What has been checked
 
-**jetson_humble, 2026-12-17.** On the Orin NX (JetPack 7.2.2), the container alone, by `~/jetson_humble_docker`'s
-checks: JetPack's CUDA 13.2, cuBLAS and cuDNN 9.20 work in Ubuntu 22.04; TensorRT 11.4.1 builds an FP32 LET-NET2
+**jetson_humble, 2026-12-17.** On the Orin NX (JetPack 7.2.2), the container alone, by `jetson_humble.py`'s checks
+(run then from `~/jetson_humble_docker`: the same files before CMake 3.31 and the home volume; now `docker/jetson`): JetPack's CUDA 13.2, cuBLAS and cuDNN 9.20 work in Ubuntu 22.04; TensorRT 11.4.1 builds an FP32 LET-NET2
 engine at 640x360 (1.84 ms per image); ROS 2 topics pass between processes; the D435i with this branch's camera
 settings gives both infrared streams and the IMU (the RSUSB driver; ROS's apt driver gave no IMU). This repository
 hasn't been built there yet. On the laptop (x86), in the vio_humble image:

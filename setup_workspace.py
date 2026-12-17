@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sets up this repository's colcon workspace, as setup.yaml says. Branch jetson_humble: the companion is a Jetson Orin
 NX on JetPack 7.2.2 (Ubuntu 24.04, CUDA 13.2, TensorRT 11.4), and the steps marked Jetson run in its ROS 2 Humble
-container (~/jetson_humble_docker: this repository is ~/holybro_vio there). The x86 Docker image (docker/) runs it on
+container (docker/jetson: this repository is ~/holybro_vio there and on the Jetson). The x86 Docker image (docker/) runs it on
 Humble too, and a native Jazzy works as well. The ROS 2 in use is the one of setup.yaml's `ros` that is installed. The
 sources are prepared on the laptop and copied over, or on the Jetson itself:
 
@@ -320,7 +320,7 @@ class Setup(object):
                               ("TRT_MAJOR_ENTERPRISE", "TRT_MINOR_ENTERPRISE", "TRT_PATCH_ENTERPRISE")])
         parser = glob.glob("/usr/include/NvOnnxParser.h") + glob.glob("/usr/include/*/NvOnnxParser.h")
         log("CUDA %s, cuDNN %s, TensorRT %s, its ONNX parser %s (the onnxruntime step; JetPack's: sudo apt install "
-            "nvidia-jetpack on the Jetson; in its container they are mounted from the Jetson: jetson_humble_docker's "
+            "nvidia-jetpack on the Jetson; in its container they are mounted from the Jetson: docker/jetson/"
             "jetson_humble.py mounts)" % (cuda.group(1) if cuda else "NOT found (%s)" % nvcc,
                                  "%s (%s)" % (cudnn[1], cudnn[0]) if cudnn[0] else "NOT found",
                                  "%s (%s)" % (trt[1], trt[0]) if trt[0] else "NOT found",
@@ -328,7 +328,7 @@ class Setup(object):
         prereqs = self.ort_prereqs_missing()
         if prereqs and self.ort_missing():
             log("WARNING: the onnxruntime step needs %s: on the Jetson's host sudo apt install nvidia-jetpack (or the "
-                "packages named); in its container, then jetson_humble_docker's jetson_humble.py mounts again and a new "
+                "packages named); in its container, then docker/jetson/jetson_humble.py mounts again and a new "
                 "container" % ", ".join(prereqs))
         ceres = self.ceres_missing()
         log("Ceres %s in %s: %s" % (self.need("ceres.tag"), self.need("ceres.root"), "installed" if not ceres else
@@ -399,7 +399,7 @@ class Setup(object):
         if prereqs:
             (log if self.dry else fail)("ONNX Runtime's build needs %s: on the Jetson's host sudo apt install "
                                         "nvidia-jetpack (or the packages named); in its container, then "
-                                        "jetson_humble_docker's jetson_humble.py mounts again and a new container"
+                                        "docker/jetson/jetson_humble.py mounts again and a new container"
                                         % ", ".join(prereqs))
         if not os.path.isdir(os.path.join(src, ".git")):
             self.run(["git", "clone", "--recursive", "--depth", "1", "--branch", self.need("onnxruntime.tag"),

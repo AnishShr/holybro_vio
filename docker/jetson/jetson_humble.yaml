@@ -1,0 +1,109 @@
+# jetson_humble.py: the ROS 2 Humble container on the Jetson (README.md). Every key is required; paths are relative
+# to this file.
+#   on the Jetson:     ./jetson_humble.py --config jetson_humble.yaml mounts host smoke
+#   in the container:  ./jetson_humble.py --config jetson_humble.yaml deps gpu tensorrt ros realsense
+# --dry-run writes and starts nothing (mounts still reads the package lists and the libraries). The full output of
+# what the steps run goes to log_dir.
+
+log_dir: logs
+
+# mounts (Jetson): writes output, which docker compose reads with compose.yaml: JetPack's CUDA, cuDNN and TensorRT
+# mounted read only at their own paths. First it checks that they load on Ubuntu 22.04: the symbol versions they need
+# from glibc and libstdc++ must be at most 22.04's (container_max). It doesn't write the file if one needs more.
+mounts:
+  output: compose.override.yaml
+  service: jetson_humble              # compose.yaml's service
+  cuda: /usr/local/cuda               # the CUDA toolkit (a link to /usr/local/cuda-13.2): mounted whole, at both paths
+  packages: ["libcudnn9*", "libnvinfer*", "libnvonnxparsers*"]   # cuDNN and TensorRT: their installed files ...
+  # ... in these folders (no docs, no Python 3.12 bindings); /usr/bin: TensorRT 11's trtexec (libnvinfer-bin)
+  prefixes: [/usr/lib/aarch64-linux-gnu/, /usr/include/, /usr/src/tensorrt/, /usr/bin/]
+  driver_libs: [libcuda.so.1]         # the NVIDIA runtime brings these in, not output: checked only
+  container_max: {GLIBC: "2.35", GLIBCXX: "3.4.30", CXXABI: "1.3.13"}   # Ubuntu 22.04: glibc 2.35, GCC 12's libstdc++
+
+# host (Jetson): JetPack, the driver's CUDA, Docker with the nvidia runtime, Docker's free disk, the udev rules
+host:
+  packages: [nvidia-jetpack, "cuda-toolkit-13*", "libcudnn9-cuda-13", libnvinfer10, libnvinfer-bin,
+             nvidia-container-toolkit]        # their versions are printed
+  min_free_gb: 10                     # on Docker's disk: the ROS base and the apt layer (~3 GB) with room to spare
+  udev_rules:                         # at least one: without them only root opens the D435i
+    - /etc/udev/rules.d/60-librealsense2-udev-rules.rules
+    - /lib/udev/rules.d/60-librealsense2-udev-rules.rules      # librealsense2-udev-rules (Intel's apt) puts them here
+    - /etc/udev/rules.d/99-realsense-libusb.rules
+
+# smoke (Jetson, before the build): the build's base image with the mounts above (docker run --rm): gpu_check.cu
+# with JetPack's nvcc, and one TensorRT engine of tensorrt.model with JetPack's trtexec. If this passes, JetPack's
+# CUDA, cuDNN and TensorRT work in Ubuntu 22.04 on this Jetson
+smoke:
+  dockerfile: Dockerfile              # its FROM is the image (ros:humble-ros-base: Ubuntu 22.04 with a compiler)
+  root: ../..                         # mounted read only at /w: the repository (gpu.source and tensorrt.model in it)
+  precision: fp32                     # TensorRT 11 (JetPack 7.2.2) has no --fp16: types come from the model
+  duration: 3                         # s of timed inference
+  timeout: 1800                       # s per docker command (the pull, the compile, the engine build)
+
+# deps (container): the image's apt packages, ROS packages (wherever they're installed) and Python modules
+deps:
+  packages: [ros-humble-ros-base, libceres-dev, libopencv-dev, libeigen3-dev, libgoogle-glog-dev, ros-humble-cv-bridge,
+             ros-humble-rosbag2, libusb-1.0-0-dev]
+  ros_packages: [realsense2_camera, realsense2_camera_msgs, cv_bridge, image_transport, rosbag2_py]   # built in the
+                                                                     # image (/opt/realsense_ws) or from apt
+  python_modules: [numpy, yaml, cv2, rclpy, launch, launch_ros, ament_index_python, rosbag2_py, serial, gps_msgs,
+                   matplotlib, tkinter]
+
+# gpu (container): gpu_check.cu compiled with JetPack's nvcc and run against its cuBLAS and cuDNN
+gpu:
+  nvcc: /usr/local/cuda/bin/nvcc
+  source: checks/gpu_check.cu
+  arch: sm_87                         # Orin's GPU
+  binary: /tmp/gpu_check              # nvcc writes it here
+  timeout: 300                        # s, for the compile and for the run
+
+# tensorrt (container): JetPack's trtexec builds an engine from the model and times it, once per precision
+tensorrt:
+  trtexec: /usr/bin/trtexec           # JetPack 7.2.2's libnvinfer-bin (TensorRT 11.4)
+  model: ../../ros2_ws/src/holybro_vio/models/letnet2_desc.onnx   # LET-NET2's descriptor network (the package's):
+                                      # input image [1, H, W], 0..255
+  shapes: image:1x360x640             # the D435i's infrared images in holybro_vio: 640x360
+  precisions: [fp32]                  # one engine each. TensorRT 11 builds strongly typed networks only (trtexec
+                                      # has no --fp16): an FP16 engine needs an FP16 model
+  duration: 10                        # s of timed inference per engine
+  timeout: 1200                       # s per trtexec run, the engine build included
+
+# ros (container): `ros2 topic echo` (another process) has to receive what this script publishes
+ros:
+  topic: /jetson_humble_check         # std_msgs/msg/String
+  timeout: 30                         # s for the first message to arrive
+  hold: 0                             # s more of publishing after the check, to see the topic from the laptop (README)
+
+# realsense (container): realsense2_camera_node with holybro_vio's camera settings, the rates of its topics
+realsense:
+  node: camera                        # topics /camera/infra1/image_rect_raw, /camera/infra2/..., /camera/imu
+  namespace: /
+  parameters:                         # holybro_vio.yaml's camera section
+    camera_name: camera
+    enable_color: false
+    enable_depth: false
+    enable_infra1: true
+    enable_infra2: true
+    depth_module.infra_profile: 640x360x15
+    depth_module.enable_auto_exposure: false
+    depth_module.exposure: 6000
+    depth_module.gain: 16
+    depth_module.emitter_enabled: 0
+    enable_gyro: true
+    enable_accel: true
+    gyro_fps: 200
+    accel_fps: 100
+    unite_imu_method: 2
+    infra1_qos: DEFAULT
+    infra2_qos: DEFAULT
+    enable_sync: false
+    align_depth.enable: false
+    pointcloud.enable: false
+    publish_tf: true
+    tf_publish_rate: 0.0
+  startup_timeout: 40                 # s for every topic's first message
+  duration: 15                        # s of counting after that
+  topics:                             # each one's type and the lowest rate that passes
+    /camera/infra1/image_rect_raw: {type: sensor_msgs/msg/Image, min_hz: 13.5}
+    /camera/infra2/image_rect_raw: {type: sensor_msgs/msg/Image, min_hz: 13.5}
+    /camera/imu: {type: sensor_msgs/msg/Imu, min_hz: 180}

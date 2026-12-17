@@ -1,0 +1,45 @@
+# holybro_vio on the Jetson Orin (JetPack 7.2.2, Ubuntu 24.04): ROS 2 Humble in a container (Dockerfile). JetPack's
+# CUDA, cuDNN and TensorRT are mounted by compose.override.yaml, which `./jetson_humble.py --config jetson_humble.yaml
+# mounts` writes here on the Jetson (not in git), and which docker compose reads with this file by itself (no -f).
+# On the Jetson, in this folder (the repository's README, "The Jetson (once)", has the order, with the checks):
+#   build:  docker compose build
+#   start:  docker compose run --rm --user "$(id -u):$(id -g)" --name jetson_humble jetson_humble
+#   more shells in it:  docker exec -it --user "$(id -u):$(id -g)" jetson_humble bash   (exec ignores run's --user)
+# Always --rm (the container goes when its shell exits) and --user (files written into the repository stay yours).
+name: jetson_humble                  # the volume: jetson_humble_home
+services:
+  jetson_humble:
+    build:
+      context: .
+      args:
+        # the D435i's driver, built from source with the RSUSB backend (Dockerfile): the versions ROS packages for Humble
+        LIBREALSENSE_VERSION: v2.59.2
+        REALSENSE_ROS_VERSION: 4.59.2
+        CMAKE_VERSION: 3.31.12       # /opt/cmake: the onnxruntime step needs >= 3.28 (Ubuntu 22.04: 3.22)
+    image: jetson_humble
+    runtime: nvidia                  # the GPU: the Jetson's driver libraries and devices (NVIDIA Container Toolkit)
+    # The Jetson's network: the uXRCE-DDS agent (PX4 over Ethernet) and the laptop see the container's topics as the
+    # Jetson's. Its shared memory: Fast DDS's shared-memory transport to ROS 2 processes outside the container
+    network_mode: host
+    ipc: host
+    # Every device, for the checks: the D435i (USB video + IMU), serial ports. To be narrowed down once it works
+    privileged: true
+    group_add: [video, dialout, plugdev]   # the devices' groups (same numbers on Ubuntu 22.04 and 24.04)
+    environment:
+      - ROS_DOMAIN_ID=10             # holybro_vio.yaml dds.domain_id: the launches' domain, so a shell here sees them
+    working_dir: /home/jetson/holybro_vio
+    volumes:
+      # The home: what setup_workspace.py builds outside the workspace (~/ceres, ~/onnxruntime: hours to build,
+      # ~/microxrcedds_agent), ~/.ros, TensorRT's engines (~/.cache): kept across containers
+      - home:/home/jetson
+      - ../..:/home/jetson/holybro_vio        # the repository (its ros2_ws build, data/ for the runs)
+      - /dev:/dev                             # devices plugged in after the start show up too
+      - /run/udev:/run/udev:ro                # libusb finds the camera through udev
+      - /etc/udev/rules.d:/etc/udev/rules.d:ro  # the Jetson's udev rules: setup_workspace.py check looks for RealSense's
+      # the Jetson's users and groups, read only: --user's uid has a name (not "I have no name!")
+      - /etc/passwd:/etc/passwd:ro
+      - /etc/group:/etc/group:ro
+    stdin_open: true
+    tty: true
+volumes:
+  home:                              # docker volume rm jetson_humble_home to start over (Ceres, ONNX Runtime, the agent)

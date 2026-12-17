@@ -6,3 +6,6 @@ ros2_ws/log/
 data/
 __pycache__/
 *.pyc
+# the Jetson's container (docker/jetson): what jetson_humble.py writes on the Jetson
+docker/jetson/compose.override.yaml
+docker/jetson/logs/
